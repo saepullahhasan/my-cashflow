@@ -1,0 +1,1553 @@
+/* ==========================================================================
+   My Cashflow — Offline Mobile Web App / PWA Logic
+   Personal Monthly Cashflow & Investment Allocation Tracker
+   ========================================================================== */
+
+(() => {
+  'use strict';
+
+  const STORAGE_KEY = 'my_cashflow_pwa_state_v1';
+
+  const MONTH_NAMES = [
+    'JANUARI', 'FEBRUARI', 'MARET', 'APRIL', 'MEI', 'JUNI',
+    'JULI', 'AGUSTUS', 'SEPTEMBER', 'OKTOBER', 'NOVEMBER', 'DESEMBER'
+  ];
+
+  function uid() {
+    return 'id_' + Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
+  }
+
+  function createSeedData() {
+    return [
+      {
+        id: 'sample-1',
+        label: 'CONTOH BULAN 1',
+        year: 2026,
+        month: 1,
+        income: [
+          { id: 's1_inc_1', name: 'Gaji Bulanan', amount: 5000000, note: 'Data contoh — edit atau import JSON Anda' },
+          { id: 's1_inc_2', name: 'Bonus', amount: 500000, note: '' },
+          { id: 's1_inc_3', name: 'Side', amount: 0, note: '' }
+        ],
+        allocations: [
+          { id: 's1_al_1', name: 'Tempat Tinggal', amount: 1000000, type: 'expense', note: '' },
+          { id: 's1_al_2', name: 'Biaya Hidup', amount: 2000000, type: 'expense', note: '' },
+          { id: 's1_al_3', name: 'Hobby / Lifestyle', amount: 500000, type: 'expense', note: '' },
+          { id: 's1_al_4', name: 'Dana Darurat Rupiah', amount: 500000, type: 'emergency', note: '' },
+          { id: 's1_al_5', name: 'Dana Darurat Dollar', amount: 250000, type: 'emergency', note: '' },
+          { id: 's1_al_6', name: 'Untuk Keluarga', amount: 500000, type: 'expense', note: '' },
+          { id: 's1_al_7', name: 'Invest Saham lokal', amount: 500000, type: 'investment', note: '' },
+          { id: 's1_al_8', name: 'Invest ETF', amount: 250000, type: 'investment', note: '' },
+          { id: 's1_al_9', name: 'Invest Emas', amount: 0, type: 'investment', note: '' },
+          { id: 's1_al_10', name: 'Lain-lain', amount: 0, type: 'expense', note: '' }
+        ]
+      }
+    ];
+  }
+
+  // Application State
+  const state = {
+    months: [],
+    activeTab: 'overview',      // 'overview' | 'cashflow' | 'analytics' | 'data'
+    selectedMonthId: null,
+    cashflowViewMode: 'grid', // 'single' | 'grid' (desktop toggle; mobile always single)
+    selectedChartIdx: null,
+    selectedSlices: {},         // monthId -> itemId
+    deferredPrompt: null
+  };
+
+  // ==========================================================================
+  // Persistence & Helpers
+  // ==========================================================================
+
+  function loadState() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed.months) && parsed.months.length > 0) {
+          state.months = parsed.months;
+          state.selectedMonthId = parsed.selectedMonthId || state.months[state.months.length - 1].id;
+          return;
+        }
+      }
+    } catch (err) {
+      console.warn('Gagal memuat localStorage:', err);
+    }
+    state.months = createSeedData();
+    state.selectedMonthId = state.months[state.months.length - 1].id;
+    saveState();
+  }
+
+  function saveState() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({
+        months: state.months,
+        selectedMonthId: state.selectedMonthId
+      }));
+    } catch (err) {
+      console.warn('Gagal menyimpan localStorage:', err);
+    }
+  }
+
+  function formatRp(num) {
+    const val = Math.round(Number(num) || 0);
+    const sign = val < 0 ? '-' : '';
+    return sign + 'Rp ' + Math.abs(val).toLocaleString('id-ID');
+  }
+
+  function formatRpCompact(num) {
+    const abs = Math.abs(num);
+    const sign = num < 0 ? '-' : '';
+    if (abs >= 1000000000) return sign + 'Rp ' + (abs / 1000000000).toFixed(1).replace('.', ',') + ' M';
+    if (abs >= 1000000) {
+      const v = abs / 1000000;
+      return sign + 'Rp ' + (Number.isInteger(v) ? v : v.toFixed(1).replace('.', ',')) + ' jt';
+    }
+    if (abs >= 1000) return sign + 'Rp ' + Math.round(abs / 1000) + ' rb';
+    return sign + 'Rp ' + abs;
+  }
+
+  function formatPct(ratio) {
+    if (!isFinite(ratio)) return '0,0%';
+    return (ratio * 100).toFixed(1).replace('.', ',') + '%';
+  }
+
+  function escapeHtml(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  // Safe arithmetic parser supporting Excel-like expressions (e.g. "500000-300000" or "1.800.000+800.000")
+  function parseAmountExpression(raw) {
+    if (raw == null) return 0;
+    let s = String(raw).trim();
+    if (!s) return 0;
+    s = s.replace(/^=/, '').replace(/rp/gi, '').replace(/\s+/g, '').replace(/\./g, '').replace(/,/g, '.');
+    // Only allow digits, +, -, .
+    if (!/^[+\-\d.]+$/.test(s)) return NaN;
+    const tokens = s.match(/[+-]?\d+(?:\.\d+)?/g);
+    if (!tokens) return NaN;
+    const total = tokens.reduce((acc, t) => acc + parseFloat(t), 0);
+    return isFinite(total) ? Math.round(total) : NaN;
+  }
+
+  function getCategoryColor(item, idx = 0) {
+    const name = (item.name || '').toLowerCase();
+    if (item.type === 'emergency') {
+      if (name.includes('dollar') || name.includes('usd')) return '#38BDF8';
+      return '#0EA5E9';
+    }
+    if (item.type === 'investment') {
+      if (name.includes('saham')) return '#1E3A8A';
+      if (name.includes('etf')) return '#2563EB';
+      if (name.includes('emas')) return '#3B82F6';
+      if (name.includes('rdpu') || name.includes('reksa')) return '#60A5FA';
+      const invPalette = ['#1E3A8A', '#2563EB', '#3B82F6', '#60A5FA', '#1D4ED8'];
+      return invPalette[idx % invPalette.length];
+    }
+    // Expenses: refined fintech slate/gray hierarchy
+    if (name.includes('tempat tinggal') || name.includes('kos') || name.includes('sewa')) return '#334155';
+    if (name.includes('biaya hidup')) return '#475569';
+    if (name.includes('hobby') || name.includes('lifestyle')) return '#64748B';
+    if (name.includes('keluarga')) return '#94A3B8';
+    if (name.includes('lain')) return '#CBD5E1';
+    const expPalette = ['#334155', '#475569', '#64748B', '#94A3B8', '#CBD5E1'];
+    return expPalette[idx % expPalette.length];
+  }
+
+  function isInvestmentType(type) {
+    return type === 'investment' || type === 'emergency';
+  }
+
+  function computeMonthMetrics(month) {
+    const totalIncome = month.income.reduce((s, it) => s + (Number(it.amount) || 0), 0);
+    const totalAllocation = month.allocations.reduce((s, it) => s + (Number(it.amount) || 0), 0);
+    const totalInvested = month.allocations
+      .filter((it) => isInvestmentType(it.type))
+      .reduce((s, it) => s + (Number(it.amount) || 0), 0);
+    const totalExpenses = totalAllocation - totalInvested;
+    const netCash = totalIncome - totalAllocation;
+    const activeAllocCount = month.allocations.filter((it) => (Number(it.amount) || 0) > 0).length;
+    const investRate = totalIncome > 0 ? totalInvested / totalIncome : 0;
+    return {
+      totalIncome,
+      totalAllocation,
+      totalInvested,
+      totalExpenses,
+      netCash,
+      activeAllocCount,
+      investRate
+    };
+  }
+
+  function computePortfolioSummary() {
+    const byInstrument = new Map();
+    const monthlySeries = [];
+    let cumulative = 0;
+    let totalIncomeAll = 0;
+    let totalExpenseAll = 0;
+
+    state.months.forEach((m) => {
+      const met = computeMonthMetrics(m);
+      cumulative += met.totalInvested;
+      totalIncomeAll += met.totalIncome;
+      totalExpenseAll += met.totalExpenses;
+      monthlySeries.push({
+        id: m.id,
+        label: m.label,
+        shortLabel: m.label.split(' ')[0].slice(0, 3) + ' ' + (m.label.split(' ')[1] || ''),
+        deposit: met.totalInvested,
+        cumulative,
+        income: met.totalIncome,
+        expenses: met.totalExpenses,
+        investRate: met.investRate
+      });
+
+      m.allocations.forEach((item) => {
+        if (!isInvestmentType(item.type)) return;
+        const key = item.name.trim();
+        const prev = byInstrument.get(key) || {
+          name: key,
+          type: item.type,
+          amount: 0,
+          color: getCategoryColor(item)
+        };
+        prev.amount += Number(item.amount) || 0;
+        byInstrument.set(key, prev);
+      });
+    });
+
+    const instruments = Array.from(byInstrument.values())
+      .filter((inst) => inst.amount > 0);
+
+    // Keep familiar order: Dana Darurat first, then Investasi
+    instruments.sort((a, b) => {
+      if (a.type !== b.type) return a.type === 'emergency' ? -1 : 1;
+      return 0;
+    });
+
+    const avgInvestRate = totalIncomeAll > 0 ? cumulative / totalIncomeAll : 0;
+    return {
+      totalPortfolio: cumulative,
+      instruments,
+      monthlySeries,
+      totalIncomeAll,
+      totalExpenseAll,
+      avgInvestRate
+    };
+  }
+
+  // ==========================================================================
+  // Toast Helper
+  // ==========================================================================
+
+  let toastTimer = null;
+  function showToast(msg) {
+    const el = document.getElementById('toast');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 2400);
+  }
+
+  // ==========================================================================
+  // SVG Charts
+  // ==========================================================================
+
+  function renderGrowthChartSVG(series, selectedIdx) {
+    if (!series.length) {
+      return '<div class="empty-state">Belum ada data bulan.</div>';
+    }
+
+    const W = 680;
+    const H = 228;
+    const padL = 62;
+    const padR = 34;
+    const padT = 22;
+    const padB = 38;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+
+    const maxVal = Math.max(1000000, ...series.map((d) => Math.max(d.cumulative, d.deposit)));
+    // Nice step calculation
+    const rawStep = maxVal / 3;
+    const mag = Math.pow(10, Math.floor(Math.log10(rawStep)));
+    const niceStep = Math.ceil(rawStep / mag) * mag;
+    const yMax = niceStep * 3;
+
+    const ticks = [0, niceStep, niceStep * 2, yMax];
+
+    const getX = (i) => {
+      if (series.length === 1) return padL + plotW / 2;
+      const margin = Math.min(82, plotW * 0.16);
+      return padL + margin + (i / (series.length - 1)) * (plotW - margin * 2);
+    };
+    const getY = (val) => padT + plotH - (Math.max(0, val) / yMax) * plotH;
+
+    const points = series.map((d, i) => ({
+      ...d,
+      i,
+      x: getX(i),
+      yCum: getY(d.cumulative),
+      yDep: getY(d.deposit),
+      barH: Math.max(4, padT + plotH - getY(d.deposit))
+    }));
+
+    const linePath = points.map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.yCum.toFixed(1)}`).join(' ');
+    const areaPath = points.length > 1
+      ? `${linePath} L ${points[points.length - 1].x.toFixed(1)} ${(padT + plotH).toFixed(1)} L ${points[0].x.toFixed(1)} ${(padT + plotH).toFixed(1)} Z`
+      : '';
+
+    const barW = Math.min(34, Math.max(18, plotW / (series.length * 4.2)));
+
+    return `
+      <svg class="chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Grafik Perkembangan Total Dana Investasi dan Tabungan">
+        <defs>
+          <linearGradient id="areaBlueGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#2563EB" stop-opacity="0.22"/>
+            <stop offset="100%" stop-color="#2563EB" stop-opacity="0.01"/>
+          </linearGradient>
+          <linearGradient id="barLightBlue" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#93C5FD" stop-opacity="0.88"/>
+            <stop offset="100%" stop-color="#DBEAFE" stop-opacity="0.72"/>
+          </linearGradient>
+        </defs>
+
+        <!-- Gridlines & Y Labels -->
+        ${ticks.map((t) => {
+          const y = getY(t);
+          return `
+            <line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}"
+              stroke="#E2E8F0" stroke-width="1" stroke-dasharray="${t === 0 ? '0' : '4 4'}"/>
+            <text x="${padL - 10}" y="${(y + 4).toFixed(1)}" text-anchor="end"
+              fill="#64748B" font-size="11.5" font-weight="600">${escapeHtml(formatRpCompact(t))}</text>
+          `;
+        }).join('')}
+
+        <!-- Area Fill -->
+        ${areaPath ? `<path d="${areaPath}" fill="url(#areaBlueGrad)"/>` : ''}
+
+        <!-- Monthly Deposit Bars -->
+        ${points.map((p) => {
+          const isSel = p.i === selectedIdx;
+          return `
+            <rect x="${(p.x - barW / 2).toFixed(1)}" y="${p.yDep.toFixed(1)}"
+              width="${barW.toFixed(1)}" height="${p.barH.toFixed(1)}" rx="6"
+              fill="${isSel ? '#60A5FA' : 'url(#barLightBlue)'}"
+              class="chart-hit" data-chart-idx="${p.i}" style="cursor:pointer"/>
+          `;
+        }).join('')}
+
+        <!-- Cumulative Line -->
+        ${points.length > 1
+          ? `<path d="${linePath}" fill="none" stroke="#2563EB" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>`
+          : ''}
+
+        <!-- Data Nodes & X Labels -->
+        ${points.map((p) => {
+          const isSel = p.i === selectedIdx;
+          const xLabel = series.length > 4 ? p.shortLabel : p.label;
+          return `
+            <g class="chart-hit" data-chart-idx="${p.i}" style="cursor:pointer">
+              ${isSel ? `<circle cx="${p.x.toFixed(1)}" cy="${p.yCum.toFixed(1)}" r="10" fill="#2563EB" fill-opacity="0.16"/>` : ''}
+              <circle cx="${p.x.toFixed(1)}" cy="${p.yCum.toFixed(1)}" r="${isSel ? 6 : 4.8}"
+                fill="#FFFFFF" stroke="#2563EB" stroke-width="${isSel ? 3 : 2.5}"/>
+              <text x="${p.x.toFixed(1)}" y="${H - 12}" text-anchor="middle"
+                fill="${isSel ? '#1D4ED8' : '#475569'}" font-size="11.5" font-weight="${isSel ? '800' : '700'}">${escapeHtml(xLabel)}</text>
+            </g>
+          `;
+        }).join('')}
+      </svg>
+    `;
+  }
+
+  function renderDonutSVG(month, metrics) {
+    const activeItems = month.allocations
+      .map((item, idx) => ({ ...item, color: getCategoryColor(item, idx) }))
+      .filter((item) => (Number(item.amount) || 0) > 0);
+
+    const total = metrics.totalAllocation;
+    const selId = state.selectedSlices[month.id] || null;
+    const selectedItem = activeItems.find((i) => i.id === selId) || null;
+
+    const size = 180;
+    const cx = size / 2;
+    const cy = size / 2;
+    const r = 68;
+    const strokeW = 22;
+    const circumference = 2 * Math.PI * r;
+
+    let slicesHtml = '';
+    if (total <= 0 || activeItems.length === 0) {
+      slicesHtml = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#E2E8F0" stroke-width="${strokeW}"/>`;
+    } else {
+      let accRatio = 0;
+      const gapPx = activeItems.length > 1 ? 3 : 0;
+      slicesHtml = activeItems.map((item) => {
+        const ratio = item.amount / total;
+        const segLen = Math.max(2, ratio * circumference - gapPx);
+        const offset = -accRatio * circumference;
+        accRatio += ratio;
+        const isSel = selId === item.id;
+        const dimmed = selId && !isSel;
+        return `
+          <circle
+            class="donut-slice"
+            data-month-id="${escapeHtml(month.id)}"
+            data-slice-id="${escapeHtml(item.id)}"
+            cx="${cx}" cy="${cy}" r="${r}"
+            fill="none"
+            stroke="${item.color}"
+            stroke-width="${isSel ? strokeW + 4 : strokeW}"
+            stroke-dasharray="${segLen.toFixed(2)} ${(circumference - segLen).toFixed(2)}"
+            stroke-dashoffset="${offset.toFixed(2)}"
+            opacity="${dimmed ? '0.35' : '1'}"
+            transform="rotate(-90 ${cx} ${cy})"
+          />
+        `;
+      }).join('');
+    }
+
+    const centerLabel = selectedItem ? selectedItem.name : 'TOTAL ALOKASI';
+    const centerVal = selectedItem ? formatRp(selectedItem.amount) : formatRp(total);
+    const centerSub = selectedItem
+      ? formatPct(metrics.totalIncome > 0 ? selectedItem.amount / metrics.totalIncome : 0)
+      : '';
+
+    return `
+      <div class="donut-stage">
+        <svg class="donut-svg" viewBox="0 0 ${size} ${size}" role="img" aria-label="Porsi Alokasi Dana ${escapeHtml(month.label)}">
+          <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#EEF2F7" stroke-width="${strokeW}"/>
+          ${slicesHtml}
+        </svg>
+        <div class="donut-center">
+          <div class="donut-center-label">${escapeHtml(centerLabel)}</div>
+          <div class="donut-center-val tabular">${escapeHtml(centerVal)}</div>
+          ${centerSub ? `<div class="donut-center-sub tabular">${escapeHtml(centerSub)}</div>` : ''}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderMonthlyComparisonSVG(series) {
+    if (!series.length) return '';
+    const W = 640;
+    const H = 220;
+    const padL = 56;
+    const padR = 20;
+    const padT = 18;
+    const padB = 36;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+
+    const maxVal = Math.max(1000000, ...series.map((s) => Math.max(s.income, s.expenses, s.deposit)));
+    const step = Math.ceil((maxVal / 3) / 1000000) * 1000000;
+    const yMax = step * 3;
+    const ticks = [0, step, step * 2, yMax];
+    const getY = (v) => padT + plotH - (Math.max(0, v) / yMax) * plotH;
+
+    const groupW = plotW / series.length;
+    const barW = Math.min(24, Math.max(12, groupW * 0.22));
+    const barGap = 5;
+
+    return `
+      <svg class="chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Perbandingan Income, Pengeluaran dan Investasi per Bulan">
+        ${ticks.map((t) => {
+          const y = getY(t);
+          return `
+            <line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}"
+              stroke="#E2E8F0" stroke-width="1" stroke-dasharray="${t === 0 ? '0' : '4 4'}"/>
+            <text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="#64748B" font-size="11" font-weight="600">${escapeHtml(formatRpCompact(t))}</text>
+          `;
+        }).join('')}
+
+        ${series.map((s, i) => {
+          const cx = padL + groupW * i + groupW / 2;
+          const totalGroupW = barW * 3 + barGap * 2;
+          const x0 = cx - totalGroupW / 2;
+          const bars = [
+            { val: s.income, color: '#94A3B8' },
+            { val: s.expenses, color: '#475569' },
+            { val: s.deposit, color: '#2563EB' }
+          ];
+          return `
+            ${bars.map((b, bi) => {
+              const bx = x0 + bi * (barW + barGap);
+              const by = getY(b.val);
+              const bh = Math.max(3, padT + plotH - by);
+              return `<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="5" fill="${b.color}"/>`;
+            }).join('')}
+            <text x="${cx.toFixed(1)}" y="${H - 12}" text-anchor="middle" fill="#475569" font-size="11.5" font-weight="700">${escapeHtml(s.shortLabel)}</text>
+          `;
+        }).join('')}
+      </svg>
+    `;
+  }
+
+  // ==========================================================================
+  // Renderers
+  // ==========================================================================
+
+  function renderHeaderMeta() {
+    const eyebrow = document.getElementById('header-eyebrow');
+    if (eyebrow) {
+      eyebrow.textContent = `PERENCANAAN KEUANGAN PRIBADI • ${state.months.length} BULAN TERCATAT`;
+    }
+  }
+
+  function renderOverview() {
+    const root = document.getElementById('view-overview');
+    const summary = computePortfolioSummary();
+    const series = summary.monthlySeries;
+    if (state.selectedChartIdx == null || state.selectedChartIdx >= series.length) {
+      state.selectedChartIdx = Math.max(0, series.length - 1);
+    }
+    const activePoint = series[state.selectedChartIdx];
+    const lastSeries = series[series.length - 1];
+
+    root.innerHTML = `
+      <div class="stack-md">
+        <!-- Hero Fintech Card -->
+        <section class="hero-card">
+          <div class="hero-top">
+            <span class="hero-label">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></svg>
+              Total Dana Investasi &amp; Tabungan
+            </span>
+            <span class="hero-badge">${state.months.length} Bulan</span>
+          </div>
+          <div class="hero-amount tabular">${escapeHtml(formatRp(summary.totalPortfolio))}</div>
+          <div class="hero-meta-row">
+            <div class="hero-meta-item">
+              <span class="hero-meta-label">Setoran Bulan Terakhir</span>
+              <span class="hero-meta-value tabular">${lastSeries ? '+' + escapeHtml(formatRp(lastSeries.deposit)) : 'Rp 0'}</span>
+            </div>
+            <div class="hero-meta-item">
+              <span class="hero-meta-label">Rata-rata Porsi Investasi</span>
+              <span class="hero-meta-value tabular">${escapeHtml(formatPct(summary.avgInvestRate))}</span>
+            </div>
+            <div class="hero-meta-item">
+              <span class="hero-meta-label">Total Income Tercatat</span>
+              <span class="hero-meta-value tabular">${escapeHtml(formatRp(summary.totalIncomeAll))}</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Portfolio Instruments Breakdown -->
+        <section class="card">
+          <div class="section-head">
+            <h2 class="section-title">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2563EB" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+              Rincian Portofolio &amp; Dana Darurat
+            </h2>
+            <span class="section-pill tabular">${escapeHtml(formatRp(summary.totalPortfolio))}</span>
+          </div>
+          ${summary.instruments.length ? `
+            <div class="instrument-grid">
+              ${summary.instruments.map((inst) => {
+                const ratio = summary.totalPortfolio > 0 ? inst.amount / summary.totalPortfolio : 0;
+                return `
+                  <div class="instrument-card">
+                    <div class="instrument-top">
+                      <span class="instrument-name">${escapeHtml(inst.name)}</span>
+                      <span class="instrument-dot" style="background:${inst.color}"></span>
+                    </div>
+                    <div class="instrument-bottom">
+                      <span class="instrument-val tabular">${escapeHtml(formatRp(inst.amount))}</span>
+                      <span class="pct-chip tabular">${escapeHtml(formatPct(ratio))}</span>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          ` : '<div class="empty-state">Belum ada alokasi investasi atau dana darurat.</div>'}
+        </section>
+
+        <!-- Growth Combo Chart -->
+        <section class="card">
+          <div class="chart-header">
+            <h2 class="section-title">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2563EB" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>
+              Grafik Perkembangan Total Dana Investasi &amp; Tabungan
+            </h2>
+            <div class="chart-legend">
+              <span class="legend-item"><span class="legend-dot" style="background:#2563EB"></span>Akumulasi Total</span>
+              <span class="legend-item"><span class="legend-dot" style="background:#93C5FD"></span>Setoran Bulanan</span>
+            </div>
+          </div>
+
+          ${activePoint ? `
+            <div class="chart-readout">
+              <span class="chart-readout-month">${escapeHtml(activePoint.label)}</span>
+              <div class="chart-readout-metrics tabular">
+                <span>Akumulasi: <strong>${escapeHtml(formatRp(activePoint.cumulative))}</strong></span>
+                <span>Setoran: <strong>${escapeHtml(formatRp(activePoint.deposit))}</strong></span>
+              </div>
+            </div>
+          ` : ''}
+
+          <div class="chart-wrap">
+            ${renderGrowthChartSVG(series, state.selectedChartIdx)}
+          </div>
+        </section>
+
+        <!-- Quick Month Cards -->
+        <section>
+          <div class="section-head" style="padding: 0 2px;">
+            <h2 class="section-title">Arus Kas Per Bulan</h2>
+            <button class="btn-ghost-blue" data-action="go-cashflow">Lihat Detail &rarr;</button>
+          </div>
+          <div class="month-preview-list">
+            ${state.months.map((m) => {
+              const met = computeMonthMetrics(m);
+              return `
+                <button class="month-preview-card" data-action="open-month" data-month-id="${escapeHtml(m.id)}">
+                  <div class="mp-left">
+                    <span class="mp-eyebrow">Monthly Cash Flow</span>
+                    <span class="mp-name">${escapeHtml(m.label)}</span>
+                    <span class="mp-sub tabular">Income ${escapeHtml(formatRp(met.totalIncome))} • ${met.activeAllocCount} pos aktif</span>
+                  </div>
+                  <div class="mp-right">
+                    <span class="mp-invest tabular">${escapeHtml(formatRp(met.totalInvested))}</span>
+                    <span class="mp-rate tabular">Invest ${escapeHtml(formatPct(met.investRate))}</span>
+                  </div>
+                </button>
+              `;
+            }).join('')}
+          </div>
+        </section>
+      </div>
+    `;
+  }
+
+  function renderMonthCard(month) {
+    const met = computeMonthMetrics(month);
+    const selSlice = state.selectedSlices[month.id] || null;
+    const netClass = met.netCash > 0 ? 'surplus' : (met.netCash < 0 ? 'deficit' : '');
+
+    return `
+      <article class="month-card" data-month-card="${escapeHtml(month.id)}">
+        <div class="month-card-head">
+          <div>
+            <p class="mc-eyebrow">MONTHLY CASH FLOW</p>
+            <h2 class="mc-title">${escapeHtml(month.label)}</h2>
+          </div>
+          <div class="mc-actions">
+            <button class="icon-btn" title="Kelola Bulan" data-action="manage-month" data-month-id="${escapeHtml(month.id)}" aria-label="Kelola bulan ${escapeHtml(month.label)}">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
+            </button>
+            <button class="icon-btn danger" title="Hapus Bulan" data-action="delete-month" data-month-id="${escapeHtml(month.id)}" aria-label="Hapus bulan ${escapeHtml(month.label)}">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- Donut Allocation Card -->
+        <div class="donut-panel">
+          <div class="donut-panel-head">
+            <span class="donut-panel-title">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#2563EB" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg>
+              PORSI ALOKASI DANA
+            </span>
+            <span class="donut-panel-count">${met.activeAllocCount} pos aktif</span>
+          </div>
+          ${renderDonutSVG(month, met)}
+        </div>
+
+        <!-- 3 KPI Boxes -->
+        <div class="kpi-strip">
+          <div class="kpi-box">
+            <span class="kpi-label">Total Income</span>
+            <span class="kpi-val tabular">${escapeHtml(formatRp(met.totalIncome))}</span>
+            <span class="kpi-sub">100%</span>
+          </div>
+          <div class="kpi-box highlight">
+            <span class="kpi-label">Diinvestasikan</span>
+            <span class="kpi-val tabular">${escapeHtml(formatRp(met.totalInvested))}</span>
+            <span class="kpi-sub tabular">${escapeHtml(formatPct(met.investRate))}</span>
+          </div>
+          <div class="kpi-box ${netClass}">
+            <span class="kpi-label">Sisa Kas</span>
+            <span class="kpi-val tabular">${escapeHtml(formatRp(met.netCash))}</span>
+            <span class="kpi-sub">${met.netCash === 0 ? 'Seimbang' : (met.netCash > 0 ? 'Surplus' : 'Defisit')}</span>
+          </div>
+        </div>
+
+        <!-- Income Ledger -->
+        <div class="ledger-block">
+          <div class="ledger-head">
+            <span class="ledger-title">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#2563EB" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2"/></svg>
+              INCOME
+            </span>
+            <div class="ledger-head-right">
+              <span class="ledger-col-hint">JUMLAH &amp; PORSI</span>
+              <button class="btn-ghost-blue" data-action="add-item" data-month-id="${escapeHtml(month.id)}" data-section="income">+ Tambah</button>
+            </div>
+          </div>
+          <div class="ledger-rows">
+            ${month.income.map((item) => {
+              const amt = Number(item.amount) || 0;
+              const pct = met.totalIncome !== 0 ? amt / met.totalIncome : 0;
+              return `
+                <div class="ledger-row ${amt === 0 ? 'is-zero' : ''}" data-action="edit-item"
+                  data-month-id="${escapeHtml(month.id)}" data-section="income" data-item-id="${escapeHtml(item.id)}">
+                  <div class="row-left">
+                    <div class="row-info">
+                      <span class="row-name">${escapeHtml(item.name)}</span>
+                      ${item.note ? `<span class="row-note">${escapeHtml(item.note)}</span>` : ''}
+                    </div>
+                  </div>
+                  <div class="row-right tabular">
+                    <span class="row-amount ${amt < 0 ? 'is-negative' : ''}">${escapeHtml(formatRp(amt))}</span>
+                    <span class="row-pct">${escapeHtml(formatPct(pct))}</span>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+
+        <!-- Budget Allocation Ledger -->
+        <div class="ledger-block">
+          <div class="ledger-head">
+            <span class="ledger-title">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#2563EB" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/></svg>
+              ALOKASI DANA
+            </span>
+            <div class="ledger-head-right">
+              <span class="ledger-col-hint">JUMLAH &amp; PORSI</span>
+              <button class="btn-ghost-blue" data-action="add-item" data-month-id="${escapeHtml(month.id)}" data-section="allocations">+ Tambah</button>
+            </div>
+          </div>
+          <div class="ledger-rows">
+            ${month.allocations.map((item, idx) => {
+              const amt = Number(item.amount) || 0;
+              const color = getCategoryColor(item, idx);
+              const pct = met.totalIncome > 0 ? amt / met.totalIncome : 0;
+              const isSelected = selSlice === item.id;
+              return `
+                <div class="ledger-row ${amt === 0 ? 'is-zero' : ''} ${isSelected ? 'active-slice' : ''}"
+                  data-action="edit-item" data-month-id="${escapeHtml(month.id)}"
+                  data-section="allocations" data-item-id="${escapeHtml(item.id)}">
+                  <div class="row-left">
+                    <span class="row-dot" style="background:${color}"></span>
+                    <div class="row-info">
+                      <span class="row-name">${escapeHtml(item.name)}</span>
+                      ${item.note ? `<span class="row-note">${escapeHtml(item.note)}</span>` : ''}
+                    </div>
+                  </div>
+                  <div class="row-right tabular">
+                    <span class="row-amount">${escapeHtml(formatRp(amt))}</span>
+                    <span class="row-pct">${escapeHtml(formatPct(pct))}</span>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      </article>
+    `;
+  }
+
+  function renderCashflow() {
+    const root = document.getElementById('view-cashflow');
+    if (!state.months.length) {
+      root.innerHTML = `
+        <div class="card empty-state">
+          <h3>Belum Ada Bulan Tercatat</h3>
+          <p>Tambahkan bulan pertama untuk mulai mencatat arus kas dan alokasi dana.</p>
+          <button class="btn-primary" data-action="open-add-month" style="margin-top:10px">+ Tambah Bulan Baru</button>
+        </div>
+      `;
+      return;
+    }
+
+    if (!state.months.some((m) => m.id === state.selectedMonthId)) {
+      state.selectedMonthId = state.months[state.months.length - 1].id;
+    }
+
+    const isDesktopGrid = state.cashflowViewMode === 'grid' && window.innerWidth >= 900;
+    const monthsToRender = isDesktopGrid
+      ? state.months
+      : [state.months.find((m) => m.id === state.selectedMonthId)];
+
+    root.innerHTML = `
+      <div class="month-toolbar">
+        <div class="month-pills" role="tablist" aria-label="Pilih Bulan">
+          ${state.months.map((m) => `
+            <button class="month-pill ${!isDesktopGrid && m.id === state.selectedMonthId ? 'active' : ''}"
+              data-action="select-month" data-month-id="${escapeHtml(m.id)}">
+              ${escapeHtml(m.label)}
+            </button>
+          `).join('')}
+        </div>
+        <div class="view-mode-toggle" aria-label="Mode tampilan">
+          <button class="view-mode-btn ${state.cashflowViewMode === 'single' ? 'active' : ''}" data-action="set-cf-mode" data-mode="single">1 Bulan</button>
+          <button class="view-mode-btn ${state.cashflowViewMode === 'grid' ? 'active' : ''}" data-action="set-cf-mode" data-mode="grid">Semua</button>
+        </div>
+      </div>
+
+      <div class="cashflow-grid ${isDesktopGrid ? 'multi-col' : ''}">
+        ${monthsToRender.map((m) => renderMonthCard(m)).join('')}
+      </div>
+    `;
+  }
+
+  function renderAnalytics() {
+    const root = document.getElementById('view-analytics');
+    const summary = computePortfolioSummary();
+    const n = state.months.length || 1;
+
+    // Aggregate top expense categories across all months
+    const expMap = new Map();
+    state.months.forEach((m) => {
+      m.allocations.forEach((it, idx) => {
+        if (isInvestmentType(it.type)) return;
+        const rawName = it.name.trim();
+        let groupName = rawName;
+        const low = rawName.toLowerCase();
+        if (low.startsWith('biaya hidup')) groupName = 'Biaya Hidup';
+        else if (low.startsWith('lain-lain')) groupName = 'Lain-lain';
+        const prev = expMap.get(groupName) || { name: groupName, amount: 0, color: getCategoryColor(it, idx) };
+        prev.amount += Number(it.amount) || 0;
+        expMap.set(groupName, prev);
+      });
+    });
+    const expensesSorted = Array.from(expMap.values())
+      .filter((e) => e.amount > 0)
+      .sort((a, b) => b.amount - a.amount);
+
+    const avgIncome = summary.totalIncomeAll / n;
+    const avgInvest = summary.totalPortfolio / n;
+    const avgExpense = summary.totalExpenseAll / n;
+
+    root.innerHTML = `
+      <div class="stack-md">
+        <div class="analytics-kpis">
+          <div class="stat-card">
+            <div class="stat-label">Rata-rata Income</div>
+            <div class="stat-value tabular">${escapeHtml(formatRpCompact(avgIncome))}</div>
+            <div class="stat-sub">per bulan</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Rata-rata Investasi</div>
+            <div class="stat-value blue tabular">${escapeHtml(formatRpCompact(avgInvest))}</div>
+            <div class="stat-sub tabular">${escapeHtml(formatPct(summary.avgInvestRate))} dari income</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Rata-rata Pengeluaran</div>
+            <div class="stat-value tabular">${escapeHtml(formatRpCompact(avgExpense))}</div>
+            <div class="stat-sub">non-investasi</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Total Akumulasi</div>
+            <div class="stat-value blue tabular">${escapeHtml(formatRpCompact(summary.totalPortfolio))}</div>
+            <div class="stat-sub">${state.months.length} bulan tercatat</div>
+          </div>
+        </div>
+
+        <section class="card">
+          <div class="chart-header">
+            <h2 class="section-title">Perbandingan Income, Pengeluaran &amp; Investasi</h2>
+            <div class="chart-legend">
+              <span class="legend-item"><span class="legend-dot" style="background:#94A3B8"></span>Income</span>
+              <span class="legend-item"><span class="legend-dot" style="background:#475569"></span>Pengeluaran</span>
+              <span class="legend-item"><span class="legend-dot" style="background:#2563EB"></span>Investasi</span>
+            </div>
+          </div>
+          <div class="chart-wrap">
+            ${renderMonthlyComparisonSVG(summary.monthlySeries)}
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="section-head">
+            <h2 class="section-title">Rasio Investasi &amp; Tabungan per Bulan</h2>
+            <span class="pct-chip">Target 20%</span>
+          </div>
+          <div class="bar-list">
+            ${summary.monthlySeries.map((s) => {
+              const pctNum = Math.min(100, Math.max(0, s.investRate * 100));
+              const fill = pctNum >= 20 ? '#2563EB' : '#60A5FA';
+              return `
+                <div class="bar-item">
+                  <div class="bar-item-top">
+                    <span class="bar-item-name">${escapeHtml(s.label)}</span>
+                    <span class="bar-item-val tabular">${escapeHtml(formatRp(s.deposit))} • <strong>${escapeHtml(formatPct(s.investRate))}</strong></span>
+                  </div>
+                  <div class="progress-track">
+                    <div class="progress-fill" style="width:${pctNum.toFixed(1)}%;background:${fill}"></div>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="section-head">
+            <h2 class="section-title">Top Kategori Pengeluaran (Akumulasi)</h2>
+            <span class="ledger-col-hint tabular">${escapeHtml(formatRp(summary.totalExpenseAll))}</span>
+          </div>
+          <div class="bar-list">
+            ${expensesSorted.map((e) => {
+              const ratio = summary.totalExpenseAll > 0 ? e.amount / summary.totalExpenseAll : 0;
+              return `
+                <div class="bar-item">
+                  <div class="bar-item-top">
+                    <span class="bar-item-name"><span class="row-dot" style="background:${e.color}"></span>${escapeHtml(e.name)}</span>
+                    <span class="bar-item-val tabular">${escapeHtml(formatRp(e.amount))} (${escapeHtml(formatPct(ratio))})</span>
+                  </div>
+                  <div class="progress-track">
+                    <div class="progress-fill" style="width:${(ratio * 100).toFixed(1)}%;background:${e.color}"></div>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </section>
+      </div>
+    `;
+  }
+
+  function renderDataTab() {
+    const root = document.getElementById('view-data');
+    const storageBytes = new Blob([localStorage.getItem(STORAGE_KEY) || '']).size;
+    const kb = (storageBytes / 1024).toFixed(1);
+
+    root.innerHTML = `
+      <div class="stack-md">
+        <section class="card">
+          <div class="section-head">
+            <h2 class="section-title">Penyimpanan Lokal &amp; PWA Offline</h2>
+            <span class="status-badge-offline">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+              Tersimpan Lokal
+            </span>
+          </div>
+          <p style="margin:0 0 12px;color:var(--ink-secondary);font-size:13px;">
+            Seluruh data arus kas (${state.months.length} bulan • ${kb} KB) disimpan 100% di memori perangkat Anda (<strong>offline</strong>) dan tetap aman tanpa koneksi internet.
+          </p>
+          ${state.deferredPrompt ? `
+            <button class="btn-primary" data-action="install-pwa" style="width:100%;margin-bottom:10px">
+              + Install Aplikasi ke Layar Utama HP
+            </button>
+          ` : ''}
+          <div class="setting-row" style="flex-direction:column;align-items:flex-start;gap:4px;">
+            <strong style="font-size:13px;color:var(--ink-primary)">Cara Install ke Layar Utama HP:</strong>
+            <ol class="install-steps">
+              <li><strong>Android (Chrome):</strong> Ketuk ikon menu ⋮ di pojok kanan atas &rarr; pilih <em>Tambahkan ke layar utama / Install app</em>.</li>
+              <li><strong>iPhone (Safari):</strong> Ketuk tombol <em>Share</em> (ikon kotak panah atas) &rarr; pilih <em>Add to Home Screen</em>.</li>
+            </ol>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="section-head">
+            <h2 class="section-title">Backup &amp; Ekspor Data</h2>
+          </div>
+          <div class="settings-group">
+            <div class="setting-row">
+              <div class="setting-info">
+                <h4>Export Backup (JSON)</h4>
+                <p>Simpan seluruh data untuk dipindahkan ke HP lain.</p>
+              </div>
+              <button class="btn-secondary" data-action="export-json">Export JSON</button>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info">
+                <h4>Import Backup (JSON)</h4>
+                <p>Pulihkan data dari file backup JSON sebelumnya.</p>
+              </div>
+              <button class="btn-secondary" data-action="trigger-import">Import</button>
+              <input id="import-file-input" type="file" accept="application/json,.json" hidden />
+            </div>
+            <div class="setting-row">
+              <div class="setting-info">
+                <h4>Export Spreadsheet (CSV)</h4>
+                <p>Buka kembali di Microsoft Excel atau Google Sheets.</p>
+              </div>
+              <button class="btn-secondary" data-action="export-csv">Export CSV</button>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info">
+                <h4>Reset ke Data Contoh</h4>
+                <p>Kembalikan ke 1 bulan data contoh awal.</p>
+              </div>
+              <button class="btn-danger-soft" data-action="reset-seed">Reset Data</button>
+            </div>
+          </div>
+        </section>
+      </div>
+    `;
+
+    const fileInput = document.getElementById('import-file-input');
+    if (fileInput) {
+      fileInput.addEventListener('change', handleImportFile);
+    }
+  }
+
+  function renderAll() {
+    renderHeaderMeta();
+
+    // Update active tab visibility & nav buttons
+    document.querySelectorAll('.view-section').forEach((sec) => {
+      sec.classList.toggle('active', sec.id === 'view-' + state.activeTab);
+    });
+    document.querySelectorAll('[data-tab]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.tab === state.activeTab);
+    });
+
+    if (state.activeTab === 'overview') renderOverview();
+    if (state.activeTab === 'cashflow') renderCashflow();
+    if (state.activeTab === 'analytics') renderAnalytics();
+    if (state.activeTab === 'data') renderDataTab();
+  }
+
+  // ==========================================================================
+  // Bottom Sheet Modals
+  // ==========================================================================
+
+  function openModal(html) {
+    const backdrop = document.getElementById('modal-backdrop');
+    const content = document.getElementById('modal-content');
+    content.innerHTML = html;
+    backdrop.classList.add('open');
+    document.body.style.overflow = 'hidden';
+  }
+
+  function closeModal() {
+    const backdrop = document.getElementById('modal-backdrop');
+    backdrop.classList.remove('open');
+    document.body.style.overflow = '';
+  }
+
+  function openItemEditor(monthId, section, itemId = null) {
+    const month = state.months.find((m) => m.id === monthId);
+    if (!month) return;
+    const isAlloc = section === 'allocations';
+    const existing = itemId ? month[section].find((i) => i.id === itemId) : null;
+
+    const title = existing
+      ? `Edit Pos ${isAlloc ? 'Alokasi Dana' : 'Income'}`
+      : `Tambah Pos ${isAlloc ? 'Alokasi Dana' : 'Income'}`;
+
+    const initialType = existing ? (existing.type || 'expense') : 'expense';
+    const initialAmount = existing ? String(existing.amount) : '';
+
+    openModal(`
+      <div class="sheet-handle"></div>
+      <div class="sheet-head">
+        <h3 class="sheet-title">${escapeHtml(title)}</h3>
+        <button class="icon-btn" data-action="close-modal" aria-label="Tutup">&times;</button>
+      </div>
+      <form id="item-editor-form" class="form-stack">
+        <div class="field">
+          <label for="f-name">Nama Pos</label>
+          <input id="f-name" class="input-control" type="text" required
+            placeholder="${isAlloc ? 'Contoh: Invest Saham lokal, Biaya Hidup' : 'Contoh: Gaji Bulanan, Bonus, Side'}"
+            value="${escapeHtml(existing ? existing.name : '')}" />
+        </div>
+
+        <div class="field">
+          <label for="f-amount">Nominal (Rp) — mendukung hitung cepat (+ / -)</label>
+          <input id="f-amount" class="input-control tabular" type="text" inputmode="text"
+            placeholder="Contoh: 1500000 atau 500000-300000"
+            value="${escapeHtml(initialAmount)}" />
+          <div class="math-preview">
+            <span>Hasil tersimpan:</span>
+            <strong id="f-amount-preview" class="tabular">${escapeHtml(formatRp(existing ? existing.amount : 0))}</strong>
+          </div>
+          <div class="quick-chips">
+            <button type="button" class="quick-chip" data-quick-add="50000">+50rb</button>
+            <button type="button" class="quick-chip" data-quick-add="100000">+100rb</button>
+            <button type="button" class="quick-chip" data-quick-add="250000">+250rb</button>
+            <button type="button" class="quick-chip" data-quick-add="500000">+500rb</button>
+            <button type="button" class="quick-chip" data-quick-add="1000000">+1jt</button>
+            <button type="button" class="quick-chip" data-quick-set="0">Rp 0</button>
+          </div>
+        </div>
+
+        ${isAlloc ? `
+          <div class="field">
+            <label>Kategori Alokasi</label>
+            <div class="segmented" id="f-type-group">
+              <button type="button" class="seg-btn ${initialType === 'expense' ? 'active' : ''}" data-type-val="expense">Pengeluaran</button>
+              <button type="button" class="seg-btn ${initialType === 'emergency' ? 'active' : ''}" data-type-val="emergency">Dana Darurat</button>
+              <button type="button" class="seg-btn ${initialType === 'investment' ? 'active' : ''}" data-type-val="investment">Investasi</button>
+            </div>
+            <input type="hidden" id="f-type" value="${escapeHtml(initialType)}" />
+          </div>
+        ` : ''}
+
+        <div class="field">
+          <label for="f-note">Catatan (opsional)</label>
+          <input id="f-note" class="input-control" type="text"
+            placeholder="Misal: rincian transaksi atau keterangan"
+            value="${escapeHtml(existing ? (existing.note || '') : '')}" />
+        </div>
+
+        <div class="sheet-footer">
+          ${existing ? `<button type="button" class="btn-danger-soft" id="btn-delete-item">Hapus</button>` : ''}
+          <button type="submit" class="btn-primary">Simpan Perubahan</button>
+        </div>
+      </form>
+    `);
+
+    const amountInput = document.getElementById('f-amount');
+    const previewEl = document.getElementById('f-amount-preview');
+    const updatePreview = () => {
+      const val = parseAmountExpression(amountInput.value);
+      if (isNaN(val)) {
+        previewEl.textContent = 'Format angka tidak valid';
+        previewEl.style.color = 'var(--danger)';
+      } else {
+        previewEl.textContent = formatRp(val);
+        previewEl.style.color = 'var(--blue-primary)';
+      }
+    };
+    amountInput.addEventListener('input', updatePreview);
+
+    document.querySelectorAll('[data-quick-add]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const cur = parseAmountExpression(amountInput.value);
+        const base = isNaN(cur) ? 0 : cur;
+        amountInput.value = String(base + Number(btn.dataset.quickAdd));
+        updatePreview();
+      });
+    });
+
+    document.querySelectorAll('[data-quick-set]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        amountInput.value = btn.dataset.quickSet;
+        updatePreview();
+      });
+    });
+
+    document.querySelectorAll('[data-type-val]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('[data-type-val]').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        document.getElementById('f-type').value = btn.dataset.typeVal;
+      });
+    });
+
+    const delBtn = document.getElementById('btn-delete-item');
+    if (delBtn) {
+      delBtn.addEventListener('click', () => {
+        month[section] = month[section].filter((i) => i.id !== itemId);
+        saveState();
+        closeModal();
+        renderAll();
+        showToast('Pos berhasil dihapus');
+      });
+    }
+
+    document.getElementById('item-editor-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const name = document.getElementById('f-name').value.trim();
+      const amount = parseAmountExpression(amountInput.value);
+      const note = document.getElementById('f-note').value.trim();
+      if (!name) return;
+      if (isNaN(amount)) {
+        showToast('Periksa kembali format nominal');
+        return;
+      }
+
+      if (existing) {
+        existing.name = name;
+        existing.amount = amount;
+        existing.note = note;
+        if (isAlloc) existing.type = document.getElementById('f-type').value;
+        showToast('Pos diperbarui');
+      } else {
+        const newItem = { id: uid(), name, amount, note };
+        if (isAlloc) newItem.type = document.getElementById('f-type').value;
+        month[section].push(newItem);
+        showToast('Pos baru ditambahkan');
+      }
+      saveState();
+      closeModal();
+      renderAll();
+    });
+
+    setTimeout(() => document.getElementById('f-name').focus(), 60);
+  }
+
+  function openAddMonthModal() {
+    // Suggest next month after the latest recorded month
+    const last = state.months[state.months.length - 1];
+    let nextMonth = 1;
+    let nextYear = 2027;
+    if (last && last.year && last.month) {
+      nextMonth = last.month === 12 ? 1 : last.month + 1;
+      nextYear = last.month === 12 ? last.year + 1 : last.year;
+    }
+
+    openModal(`
+      <div class="sheet-handle"></div>
+      <div class="sheet-head">
+        <h3 class="sheet-title">Tambah Bulan Baru</h3>
+        <button class="icon-btn" data-action="close-modal" aria-label="Tutup">&times;</button>
+      </div>
+      <form id="add-month-form" class="form-stack">
+        <div style="display:grid;grid-template-columns:1.3fr 1fr;gap:10px;">
+          <div class="field">
+            <label for="m-month">Bulan</label>
+            <select id="m-month" class="input-control">
+              ${MONTH_NAMES.map((mn, idx) => `<option value="${idx + 1}" ${idx + 1 === nextMonth ? 'selected' : ''}>${mn}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field">
+            <label for="m-year">Tahun</label>
+            <input id="m-year" class="input-control tabular" type="number" min="2020" max="2040" value="${nextYear}" required />
+          </div>
+        </div>
+
+        <label class="checkbox-row">
+          <input type="checkbox" id="m-copy-template" checked />
+          <span>Salin daftar pos dari bulan terakhir (${escapeHtml(last ? last.label : 'template')})</span>
+        </label>
+
+        <label class="checkbox-row">
+          <input type="checkbox" id="m-copy-amounts" />
+          <span>Ikut salin nominal angkanya (default Rp 0)</span>
+        </label>
+
+        <div class="sheet-footer">
+          <button type="button" class="btn-secondary" data-action="close-modal">Batal</button>
+          <button type="submit" class="btn-primary">+ Buat Bulan</button>
+        </div>
+      </form>
+    `);
+
+    document.getElementById('add-month-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const mNum = Number(document.getElementById('m-month').value);
+      const yNum = Number(document.getElementById('m-year').value);
+      const label = `${MONTH_NAMES[mNum - 1]} ${yNum}`;
+      const copyTpl = document.getElementById('m-copy-template').checked;
+      const copyAmt = document.getElementById('m-copy-amounts').checked;
+
+      const newId = `${yNum}-${String(mNum).padStart(2, '0')}_${Date.now().toString(36).slice(-3)}`;
+      let income = [
+        { id: uid(), name: 'Gaji Bulanan', amount: 0, note: '' },
+        { id: uid(), name: 'Bonus', amount: 0, note: '' },
+        { id: uid(), name: 'Side', amount: 0, note: '' }
+      ];
+      let allocations = [
+        { id: uid(), name: 'Tempat Tinggal', amount: 0, type: 'expense', note: '' },
+        { id: uid(), name: 'Biaya Hidup', amount: 0, type: 'expense', note: '' },
+        { id: uid(), name: 'Dana Darurat Rupiah', amount: 0, type: 'emergency', note: '' },
+        { id: uid(), name: 'Invest Saham lokal', amount: 0, type: 'investment', note: '' },
+        { id: uid(), name: 'Invest ETF', amount: 0, type: 'investment', note: '' }
+      ];
+
+      if (copyTpl && last) {
+        income = last.income
+          .filter((it) => it.amount >= 0)
+          .map((it) => ({ id: uid(), name: it.name, amount: copyAmt ? it.amount : 0, note: '' }));
+        allocations = last.allocations.map((it) => ({
+          id: uid(),
+          name: it.name,
+          amount: copyAmt ? it.amount : 0,
+          type: it.type,
+          note: ''
+        }));
+      }
+
+      state.months.push({ id: newId, label, year: yNum, month: mNum, income, allocations });
+      state.selectedMonthId = newId;
+      state.activeTab = 'cashflow';
+      saveState();
+      closeModal();
+      renderAll();
+      showToast(`${label} ditambahkan`);
+    });
+  }
+
+  function openManageMonthModal(monthId) {
+    const month = state.months.find((m) => m.id === monthId);
+    if (!month) return;
+
+    openModal(`
+      <div class="sheet-handle"></div>
+      <div class="sheet-head">
+        <h3 class="sheet-title">Kelola Bulan</h3>
+        <button class="icon-btn" data-action="close-modal" aria-label="Tutup">&times;</button>
+      </div>
+      <form id="rename-month-form" class="form-stack">
+        <div class="field">
+          <label for="rm-label">Nama / Label Bulan</label>
+          <input id="rm-label" class="input-control" type="text" required value="${escapeHtml(month.label)}" />
+        </div>
+        <div class="sheet-footer">
+          <button type="button" class="btn-secondary" id="btn-dup-month">Duplikasi</button>
+          <button type="submit" class="btn-primary">Simpan Nama</button>
+        </div>
+      </form>
+    `);
+
+    document.getElementById('rename-month-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const val = document.getElementById('rm-label').value.trim().toUpperCase();
+      if (!val) return;
+      month.label = val;
+      saveState();
+      closeModal();
+      renderAll();
+      showToast('Nama bulan diperbarui');
+    });
+
+    document.getElementById('btn-dup-month').addEventListener('click', () => {
+      const copy = {
+        id: uid(),
+        label: month.label + ' (SALINAN)',
+        year: month.year,
+        month: month.month,
+        income: month.income.map((i) => ({ ...i, id: uid() })),
+        allocations: month.allocations.map((a) => ({ ...a, id: uid() }))
+      };
+      state.months.push(copy);
+      state.selectedMonthId = copy.id;
+      saveState();
+      closeModal();
+      renderAll();
+      showToast('Bulan berhasil diduplikasi');
+    });
+  }
+
+  // ==========================================================================
+  // Import / Export Handlers
+  // ==========================================================================
+
+  function downloadFile(filename, content, mime) {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function exportJSON() {
+    const payload = {
+      app: 'My Cashflow PWA',
+      exportedAt: new Date().toISOString(),
+      months: state.months
+    };
+    downloadFile('my-cashflow-backup.json', JSON.stringify(payload, null, 2), 'application/json');
+    showToast('Backup JSON diunduh');
+  }
+
+  function exportCSV() {
+    const rows = [['Bulan', 'Bagian', 'Pos', 'Kategori', 'Nominal', 'Catatan']];
+    state.months.forEach((m) => {
+      m.income.forEach((i) => rows.push([m.label, 'Income', i.name, 'income', i.amount, i.note || '']));
+      m.allocations.forEach((a) => rows.push([m.label, 'Alokasi Dana', a.name, a.type, a.amount, a.note || '']));
+    });
+    const csv = rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
+    downloadFile('my-cashflow-export.csv', '\uFEFF' + csv, 'text/csv;charset=utf-8');
+    showToast('File CSV diunduh');
+  }
+
+  function handleImportFile(event) {
+    const file = event.target.files && event.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result));
+        if (!Array.isArray(parsed.months) || !parsed.months.length) {
+          throw new Error('Struktur JSON tidak sesuai');
+        }
+        state.months = parsed.months;
+        state.selectedMonthId = state.months[state.months.length - 1].id;
+        saveState();
+        renderAll();
+        showToast(`Berhasil import ${state.months.length} bulan`);
+      } catch (err) {
+        showToast('Gagal import: file JSON tidak valid');
+      }
+    };
+    reader.readAsText(file);
+  }
+
+  // ==========================================================================
+  // Event Delegation & Boot
+  // ==========================================================================
+
+  function setupEvents() {
+    document.addEventListener('click', (e) => {
+      // Tab navigation
+      const tabBtn = e.target.closest('[data-tab]');
+      if (tabBtn) {
+        state.activeTab = tabBtn.dataset.tab;
+        renderAll();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+
+      // Growth chart point selection
+      const chartHit = e.target.closest('[data-chart-idx]');
+      if (chartHit) {
+        state.selectedChartIdx = Number(chartHit.dataset.chartIdx);
+        renderOverview();
+        return;
+      }
+
+      // Donut slice selection
+      const sliceEl = e.target.closest('[data-slice-id]');
+      if (sliceEl) {
+        const mId = sliceEl.dataset.monthId;
+        const sId = sliceEl.dataset.sliceId;
+        state.selectedSlices[mId] = state.selectedSlices[mId] === sId ? null : sId;
+        renderCashflow();
+        return;
+      }
+
+      const actionEl = e.target.closest('[data-action]');
+      if (!actionEl) {
+        if (e.target.id === 'modal-backdrop') closeModal();
+        return;
+      }
+
+      const action = actionEl.dataset.action;
+      if (action === 'close-modal') {
+        closeModal();
+      } else if (action === 'open-add-month') {
+        openAddMonthModal();
+      } else if (action === 'go-cashflow') {
+        state.activeTab = 'cashflow';
+        renderAll();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      } else if (action === 'open-month') {
+        state.selectedMonthId = actionEl.dataset.monthId;
+        state.activeTab = 'cashflow';
+        renderAll();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      } else if (action === 'select-month') {
+        state.selectedMonthId = actionEl.dataset.monthId;
+        state.cashflowViewMode = 'single';
+        renderCashflow();
+      } else if (action === 'set-cf-mode') {
+        state.cashflowViewMode = actionEl.dataset.mode;
+        renderCashflow();
+      } else if (action === 'add-item') {
+        openItemEditor(actionEl.dataset.monthId, actionEl.dataset.section, null);
+      } else if (action === 'edit-item') {
+        openItemEditor(actionEl.dataset.monthId, actionEl.dataset.section, actionEl.dataset.itemId);
+      } else if (action === 'manage-month') {
+        openManageMonthModal(actionEl.dataset.monthId);
+      } else if (action === 'delete-month') {
+        const mId = actionEl.dataset.monthId;
+        const m = state.months.find((x) => x.id === mId);
+        if (!m) return;
+        openModal(`
+          <div class="sheet-handle"></div>
+          <div class="sheet-head">
+            <h3 class="sheet-title">Hapus ${escapeHtml(m.label)}?</h3>
+            <button class="icon-btn" data-action="close-modal">&times;</button>
+          </div>
+          <p style="margin:0;color:var(--ink-secondary);font-size:13.5px;">
+            Seluruh data income dan alokasi dana pada bulan <strong>${escapeHtml(m.label)}</strong> akan dihapus dari perangkat ini.
+          </p>
+          <div class="sheet-footer">
+            <button type="button" class="btn-secondary" data-action="close-modal">Batal</button>
+            <button type="button" class="btn-danger-soft" id="confirm-del-month" style="flex:1">Ya, Hapus Bulan</button>
+          </div>
+        `);
+        document.getElementById('confirm-del-month').addEventListener('click', () => {
+          state.months = state.months.filter((x) => x.id !== mId);
+          if (state.selectedMonthId === mId) {
+            state.selectedMonthId = state.months.length ? state.months[state.months.length - 1].id : null;
+          }
+          saveState();
+          closeModal();
+          renderAll();
+          showToast(`${m.label} dihapus`);
+        });
+      } else if (action === 'export-json') {
+        exportJSON();
+      } else if (action === 'export-csv') {
+        exportCSV();
+      } else if (action === 'trigger-import') {
+        const inp = document.getElementById('import-file-input');
+        if (inp) inp.click();
+      } else if (action === 'reset-seed') {
+        openModal(`
+          <div class="sheet-handle"></div>
+          <div class="sheet-head">
+            <h3 class="sheet-title">Reset ke Data Awal?</h3>
+            <button class="icon-btn" data-action="close-modal">&times;</button>
+          </div>
+          <p style="margin:0;color:var(--ink-secondary);font-size:13.5px;">
+            Semua perubahan lokal akan diganti dengan data contoh awal. Pastikan Anda sudah Export Backup JSON terlebih dahulu bila diperlukan.
+          </p>
+          <div class="sheet-footer">
+            <button type="button" class="btn-secondary" data-action="close-modal">Batal</button>
+            <button type="button" class="btn-danger-soft" id="confirm-reset" style="flex:1">Ya, Reset Data</button>
+          </div>
+        `);
+        document.getElementById('confirm-reset').addEventListener('click', () => {
+          state.months = createSeedData();
+          state.selectedMonthId = state.months[state.months.length - 1].id;
+          state.selectedChartIdx = state.months.length - 1;
+          saveState();
+          closeModal();
+          renderAll();
+          showToast('Data dikembalikan ke data awal');
+        });
+      } else if (action === 'install-pwa' && state.deferredPrompt) {
+        state.deferredPrompt.prompt();
+        state.deferredPrompt.userChoice.then(() => {
+          state.deferredPrompt = null;
+          renderDataTab();
+        });
+      }
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closeModal();
+    });
+
+    window.addEventListener('resize', () => {
+      if (state.activeTab === 'cashflow') renderCashflow();
+    });
+
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      state.deferredPrompt = e;
+      if (state.activeTab === 'data') renderDataTab();
+    });
+  }
+
+  function registerSW() {
+    if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
+  }
+
+  function init() {
+    loadState();
+    setupEvents();
+    renderAll();
+    registerSW();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();
