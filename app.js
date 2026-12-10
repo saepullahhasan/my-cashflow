@@ -604,6 +604,8 @@
       ? formatPct(metrics.totalIncome > 0 ? selectedItem.amount / metrics.totalIncome : 0)
       : '';
 
+    const centerValSizeClass = centerVal.length >= 14 ? 'is-long' : (centerVal.length >= 12 ? 'is-mid' : '');
+
     return `
       <div class="donut-stage">
         <svg class="donut-svg" viewBox="0 0 ${size} ${size}" role="img" aria-label="Porsi Alokasi Dana ${escapeHtml(month.label)}">
@@ -612,7 +614,7 @@
         </svg>
         <div class="donut-center">
           <div class="donut-center-label">${escapeHtml(centerLabel)}</div>
-          <div class="donut-center-val tabular">${escapeHtml(centerVal)}</div>
+          <div class="donut-center-val ${centerValSizeClass} tabular">${escapeHtml(centerVal)}</div>
           ${centerSub ? `<div class="donut-center-sub tabular">${escapeHtml(centerSub)}</div>` : ''}
         </div>
       </div>
@@ -943,11 +945,10 @@
     const met = computeMonthMetrics(month);
     const selSlice = state.selectedSlices[month.id] || null;
     const netClass = met.netCash > 0 ? 'surplus' : (met.netCash < 0 ? 'deficit' : '');
-    const netSub = met.netCash < 0
-      ? 'Defisit'
-      : (met.totalDailyExpenses > 0
-        ? `Terpakai ${formatRpCompact(met.totalDailyExpenses)}`
-        : (met.netCash === 0 ? 'Seimbang' : 'Surplus'));
+    const netBadge = met.netCash < 0 ? 'Defisit' : (met.netCash === 0 ? 'Seimbang' : 'Surplus');
+    const netUsedNote = met.totalDailyExpenses > 0
+      ? `Terpakai ${formatRpCompact(met.totalDailyExpenses)}`
+      : '';
 
     return `
       <div class="month-column-wrap">
@@ -979,22 +980,29 @@
             ${renderDonutSVG(month, met)}
           </div>
 
-          <!-- 3 KPI Boxes -->
+          <!-- 3 KPI Boxes (Bento 1+2 so full Rupiah values are always readable) -->
           <div class="kpi-strip">
-            <div class="kpi-box">
-              <span class="kpi-label">Total Income</span>
-              <span class="kpi-val tabular">${escapeHtml(formatRp(met.totalIncome))}</span>
-              <span class="kpi-sub">100%</span>
+            <div class="kpi-box kpi-box-wide">
+              <div class="kpi-top-row">
+                <span class="kpi-label">Total Income</span>
+                <span class="kpi-pill">100%</span>
+              </div>
+              <span class="kpi-val tabular" title="${escapeHtml(formatRp(met.totalIncome))}">${escapeHtml(formatRp(met.totalIncome))}</span>
             </div>
             <div class="kpi-box highlight">
-              <span class="kpi-label">Diinvestasikan</span>
-              <span class="kpi-val tabular">${escapeHtml(formatRp(met.totalInvested))}</span>
-              <span class="kpi-sub tabular">${escapeHtml(formatPct(met.investRate))}</span>
+              <div class="kpi-top-row">
+                <span class="kpi-label">Diinvestasikan</span>
+                <span class="kpi-pill highlight tabular">${escapeHtml(formatPct(met.investRate))}</span>
+              </div>
+              <span class="kpi-val tabular" title="${escapeHtml(formatRp(met.totalInvested))}">${escapeHtml(formatRp(met.totalInvested))}</span>
             </div>
             <div class="kpi-box ${netClass}">
-              <span class="kpi-label">Sisa Kas</span>
-              <span class="kpi-val tabular">${escapeHtml(formatRp(met.netCash))}</span>
-              <span class="kpi-sub tabular">${escapeHtml(netSub)}</span>
+              <div class="kpi-top-row">
+                <span class="kpi-label">Sisa Kas</span>
+                <span class="kpi-pill ${netClass}">${escapeHtml(netBadge)}</span>
+              </div>
+              <span class="kpi-val tabular" title="${escapeHtml(formatRp(met.netCash))}">${escapeHtml(formatRp(met.netCash))}</span>
+              ${netUsedNote ? `<span class="kpi-sub tabular">${escapeHtml(netUsedNote)}</span>` : ''}
             </div>
           </div>
 
@@ -1999,7 +2007,7 @@
         const grid = document.querySelector('#view-cashflow .cashflow-grid.multi-col');
         if (grid) {
           const col = grid.querySelector('.month-column-wrap');
-          const step = col ? col.getBoundingClientRect().width + 14 : grid.clientWidth / 3;
+          const step = col ? col.getBoundingClientRect().width + 16 : grid.clientWidth / 3;
           grid.scrollBy({ left: Number(actionEl.dataset.dir) * step, behavior: 'smooth' });
         }
       } else if (action === 'set-cf-mode') {
