@@ -381,21 +381,25 @@
       .reduce((s, it) => s + (Number(it.amount) || 0), 0);
     const dailyList = Array.isArray(month.dailyExpenses) ? month.dailyExpenses : [];
     const totalDailyExpenses = dailyList.reduce((s, it) => s + (Number(it.amount) || 0), 0);
-    const totalExpenses = (totalAllocation - totalInvested) + totalDailyExpenses;
+    const allocExpenses = totalAllocation - totalInvested;
+    const totalExpenses = allocExpenses + totalDailyExpenses;
     const netCash = totalIncome - totalAllocation - totalDailyExpenses;
     const activeAllocCount = month.allocations.filter((it) => (Number(it.amount) || 0) > 0).length;
     const investRate = totalIncome > 0 ? totalInvested / totalIncome : 0;
+    const expenseRate = totalIncome > 0 ? totalExpenses / totalIncome : 0;
     const netCashRate = totalIncome > 0 ? netCash / totalIncome : 0;
     return {
       totalIncome,
       totalAllocation,
       totalInvested,
+      allocExpenses,
       totalDailyExpenses,
       dailyCount: dailyList.length,
       totalExpenses,
       netCash,
       activeAllocCount,
       investRate,
+      expenseRate,
       netCashRate
     };
   }
@@ -998,14 +1002,40 @@
     `;
   }
 
+  function getKpiValSizeClass(formattedRp) {
+    const len = String(formattedRp || '').length;
+    if (len >= 15) return 'is-xlong';
+    if (len >= 13) return 'is-long';
+    return '';
+  }
+
   function renderMonthCard(month) {
     const met = computeMonthMetrics(month);
     const selSlice = state.selectedSlices[month.id] || null;
     const netClass = met.netCash > 0 ? 'surplus' : (met.netCash < 0 ? 'deficit' : '');
     const netStatus = met.netCash < 0 ? 'Defisit' : (met.netCash === 0 ? 'Seimbang' : 'Surplus');
-    const netSub = met.totalDailyExpenses > 0
-      ? `${netStatus} • Terpakai ${formatRpCompact(met.totalDailyExpenses)}`
-      : netStatus;
+
+    const activeIncomeCount = month.income.filter((it) => (Number(it.amount) || 0) > 0).length;
+    const incomeSub = activeIncomeCount > 0 ? `${activeIncomeCount} sumber pemasukan` : 'Belum ada pemasukan';
+
+    let expenseSub = 'Belum ada pengeluaran';
+    if (met.allocExpenses > 0 && met.totalDailyExpenses > 0) {
+      const aStr = formatRpCompact(met.allocExpenses).replace(/ /g, '\u00A0');
+      const dStr = formatRpCompact(met.totalDailyExpenses).replace(/ /g, '\u00A0');
+      expenseSub = `Alokasi\u00A0${aStr} + Harian\u00A0${dStr}`;
+    } else if (met.totalDailyExpenses > 0) {
+      expenseSub = `Pengeluaran harian (${met.dailyCount}x)`;
+    } else if (met.allocExpenses > 0) {
+      expenseSub = 'Dari pos alokasi';
+    }
+
+    const activeInvestCount = month.allocations.filter((it) => isInvestmentType(it.type) && (Number(it.amount) || 0) > 0).length;
+    const investSub = activeInvestCount > 0 ? `${activeInvestCount} pos investasi & darurat` : 'Investasi & dana darurat';
+
+    const incomeFmt = formatRp(met.totalIncome);
+    const expenseFmt = formatRp(met.totalExpenses);
+    const investFmt = formatRp(met.totalInvested);
+    const netFmt = formatRp(met.netCash);
 
     return `
       <div class="month-column-wrap">
@@ -1037,29 +1067,39 @@
             ${renderDonutSVG(month, met)}
           </div>
 
-          <!-- 3 KPI Boxes (Bento 1+2 so full Rupiah values are always readable) -->
+          <!-- 4 KPI Boxes (2x2 symmetrical grid on mobile/multi-col, 4-col row in wide 1-month mode) -->
           <div class="kpi-strip">
-            <div class="kpi-box kpi-box-wide">
+            <div class="kpi-box">
               <div class="kpi-top-row">
                 <span class="kpi-label">Total Income</span>
-                <span class="kpi-pill">100%</span>
+                <span class="kpi-pill tabular">${met.totalIncome > 0 ? '100%' : '0,0%'}</span>
               </div>
-              <span class="kpi-val tabular" title="${escapeHtml(formatRp(met.totalIncome))}">${escapeHtml(formatRp(met.totalIncome))}</span>
+              <span class="kpi-val ${getKpiValSizeClass(incomeFmt)} tabular" title="${escapeHtml(incomeFmt)}">${escapeHtml(incomeFmt)}</span>
+              <span class="kpi-sub tabular">${escapeHtml(incomeSub)}</span>
+            </div>
+            <div class="kpi-box expense">
+              <div class="kpi-top-row">
+                <span class="kpi-label">Pengeluaran</span>
+                <span class="kpi-pill expense tabular">${escapeHtml(formatPct(met.expenseRate))}</span>
+              </div>
+              <span class="kpi-val ${getKpiValSizeClass(expenseFmt)} tabular" title="${escapeHtml(expenseFmt)}">${escapeHtml(expenseFmt)}</span>
+              <span class="kpi-sub tabular">${escapeHtml(expenseSub)}</span>
             </div>
             <div class="kpi-box highlight">
               <div class="kpi-top-row">
                 <span class="kpi-label">Diinvestasikan</span>
                 <span class="kpi-pill highlight tabular">${escapeHtml(formatPct(met.investRate))}</span>
               </div>
-              <span class="kpi-val tabular" title="${escapeHtml(formatRp(met.totalInvested))}">${escapeHtml(formatRp(met.totalInvested))}</span>
+              <span class="kpi-val ${getKpiValSizeClass(investFmt)} tabular" title="${escapeHtml(investFmt)}">${escapeHtml(investFmt)}</span>
+              <span class="kpi-sub tabular">${escapeHtml(investSub)}</span>
             </div>
             <div class="kpi-box ${netClass}">
               <div class="kpi-top-row">
                 <span class="kpi-label">Sisa Kas</span>
                 <span class="kpi-pill ${netClass} tabular">${escapeHtml(formatPct(met.netCashRate))}</span>
               </div>
-              <span class="kpi-val tabular" title="${escapeHtml(formatRp(met.netCash))}">${escapeHtml(formatRp(met.netCash))}</span>
-              <span class="kpi-sub tabular">${escapeHtml(netSub)}</span>
+              <span class="kpi-val ${getKpiValSizeClass(netFmt)} tabular" title="${escapeHtml(netFmt)}">${escapeHtml(netFmt)}</span>
+              <span class="kpi-sub tabular">${escapeHtml(netStatus)}</span>
             </div>
           </div>
 

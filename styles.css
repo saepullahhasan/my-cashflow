@@ -1078,7 +1078,7 @@ button, input, select {
   margin-top: 1px;
 }
 
-/* Bento 1+2 KPI Strip inside Month Card */
+/* 4-Card KPI Strip inside Month Card (2x2 on mobile/multi-col, 1x4 in wide 1-month mode) */
 .kpi-strip {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1089,34 +1089,26 @@ button, input, select {
   background: var(--bg-subtle);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
-  padding: 10px 11px;
+  padding: 10px 9px;
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
-  gap: 5px;
+  gap: 4px;
   min-width: 0;
-}
-
-.kpi-box-wide {
-  grid-column: 1 / -1;
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 10px 12px;
 }
 
 .kpi-top-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 3px 4px;
   min-width: 0;
 }
 
-.kpi-box-wide .kpi-top-row {
-  justify-content: flex-start;
-  gap: 7px;
+.kpi-box.expense {
+  background: #FFF1F2;
+  border-color: #FECDD3;
 }
 
 .kpi-box.highlight {
@@ -1131,16 +1123,21 @@ button, input, select {
 
 .kpi-box.deficit {
   background: var(--danger-bg);
-  border-color: #FECACA;
+  border-color: #FCA5A5;
 }
 
 .kpi-label {
-  font-size: 9.5px;
+  font-size: 8.6px;
   font-weight: 800;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.015em;
   text-transform: uppercase;
   color: var(--ink-tertiary);
+  line-height: 1.2;
   white-space: nowrap;
+}
+
+.kpi-box.expense .kpi-label {
+  color: #BE123C;
 }
 
 .kpi-box.highlight .kpi-label {
@@ -1156,14 +1153,19 @@ button, input, select {
 }
 
 .kpi-pill {
-  font-size: 10px;
+  font-size: 9px;
   font-weight: 700;
-  padding: 1.5px 6.5px;
+  padding: 1.5px 5px;
   border-radius: 999px;
   background: rgba(15, 23, 42, 0.06);
   color: var(--ink-secondary);
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+.kpi-pill.expense {
+  background: rgba(225, 29, 72, 0.12);
+  color: #E11D48;
 }
 
 .kpi-pill.highlight {
@@ -1190,8 +1192,16 @@ button, input, select {
   white-space: nowrap;
 }
 
-.kpi-box-wide .kpi-val {
-  font-size: 15px;
+.kpi-val.is-long {
+  font-size: 13px;
+}
+
+.kpi-val.is-xlong {
+  font-size: 11.5px;
+}
+
+.kpi-box.expense .kpi-val {
+  color: #BE123C;
 }
 
 .kpi-box.highlight .kpi-val {
@@ -1207,10 +1217,32 @@ button, input, select {
 }
 
 .kpi-sub {
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 600;
   color: var(--ink-tertiary);
-  line-height: 1.2;
+  line-height: 1.25;
+}
+
+.kpi-box.expense .kpi-sub {
+  color: rgba(159, 18, 57, 0.78);
+}
+
+.kpi-box.highlight .kpi-sub {
+  color: rgba(29, 78, 216, 0.76);
+}
+
+.kpi-box.surplus .kpi-sub {
+  color: rgba(4, 120, 87, 0.8);
+}
+
+.kpi-box.deficit .kpi-sub {
+  color: rgba(185, 28, 28, 0.82);
+}
+
+@media (max-width: 340px) {
+  .kpi-strip {
+    grid-template-columns: 1fr;
+  }
 }
 
 /* Ledger Lists (Income & Alokasi Dana) */
@@ -2295,26 +2327,18 @@ button, input, select {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .cashflow-grid:not(.multi-col) .kpi-strip {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 10px;
+  .kpi-box {
+    padding: 10px 10.5px;
   }
 
-  .cashflow-grid:not(.multi-col) .kpi-box-wide {
-    grid-column: auto;
-    flex-direction: column;
-    align-items: stretch;
-    justify-content: flex-start;
-    gap: 5px;
-    padding: 10px 11px;
+  .kpi-label {
+    font-size: 9.2px;
+    letter-spacing: 0.02em;
   }
 
-  .cashflow-grid:not(.multi-col) .kpi-box-wide .kpi-top-row {
-    justify-content: space-between;
-  }
-
-  .cashflow-grid:not(.multi-col) .kpi-box-wide .kpi-val {
-    font-size: 14.5px;
+  .kpi-pill {
+    font-size: 9.5px;
+    padding: 1.5px 6px;
   }
 
   .modal-backdrop {
@@ -2356,6 +2380,41 @@ button, input, select {
 
   .view-mode-toggle {
     display: inline-flex;
+  }
+
+  .cashflow-grid:not(.multi-col) .kpi-strip {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .cashflow-grid:not(.multi-col) .kpi-box {
+    padding: 12px 13px;
+    gap: 5px;
+  }
+
+  .cashflow-grid:not(.multi-col) .kpi-label {
+    font-size: 10px;
+  }
+
+  .cashflow-grid:not(.multi-col) .kpi-pill {
+    font-size: 10.5px;
+    padding: 2px 7.5px;
+  }
+
+  .cashflow-grid:not(.multi-col) .kpi-val {
+    font-size: 16px;
+  }
+
+  .cashflow-grid:not(.multi-col) .kpi-val.is-long {
+    font-size: 14.5px;
+  }
+
+  .cashflow-grid:not(.multi-col) .kpi-val.is-xlong {
+    font-size: 13px;
+  }
+
+  .cashflow-grid:not(.multi-col) .kpi-sub {
+    font-size: 10.5px;
   }
 
   .instrument-grid {
