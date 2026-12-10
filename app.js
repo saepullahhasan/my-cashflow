@@ -618,7 +618,7 @@
             </div>
             <div class="hero-meta-item">
               <span class="hero-meta-label">Pengeluaran Harian (${escapeHtml(currentDaily.monthLabelShort)})</span>
-              <span class="hero-meta-value tabular">${escapeHtml(formatRp(currentDaily.total))}</span>
+              <span class="hero-meta-value expense tabular">${escapeHtml(formatRp(currentDaily.total))}</span>
             </div>
           </div>
         </section>
