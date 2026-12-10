@@ -160,6 +160,52 @@
     return expPalette[idx % expPalette.length];
   }
 
+  const WEEKDAY_NAMES = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+
+  const DAILY_CATEGORIES = [
+    'Makanan', 'Minuman', 'Bensin', 'Transport', 'Belanja',
+    'Kecantikan', 'Pendidikan', 'Tagihan', 'Hiburan', 'Kesehatan', 'Lainnya'
+  ];
+
+  function getDailyCategoryColor(category) {
+    const low = (category || '').toLowerCase();
+    if (low.includes('makan') || low.includes('minum') || low.includes('kopi')) return '#2563EB';
+    if (low.includes('bensin') || low.includes('transport') || low.includes('ojol')) return '#0EA5E9';
+    if (low.includes('belanja') || low.includes('pakaian')) return '#3B82F6';
+    if (low.includes('kecantikan') || low.includes('skincare')) return '#60A5FA';
+    if (low.includes('pendidikan') || low.includes('buku') || low.includes('kursus')) return '#1E3A8A';
+    if (low.includes('tagihan') || low.includes('listrik') || low.includes('internet')) return '#334155';
+    if (low.includes('kesehatan') || low.includes('obat')) return '#0284C7';
+    if (low.includes('hiburan') || low.includes('nonton')) return '#475569';
+    return '#64748B';
+  }
+
+  function formatDailyDateParts(isoDate) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(isoDate || ''));
+    if (!match) return { day: '--', monthYear: '', weekday: '' };
+    const y = Number(match[1]);
+    const m = Number(match[2]);
+    const d = Number(match[3]);
+    const dt = new Date(y, m - 1, d);
+    return {
+      day: String(d).padStart(2, '0'),
+      monthYear: `${String(m).padStart(2, '0')}.${y}`,
+      weekday: WEEKDAY_NAMES[dt.getDay()] || ''
+    };
+  }
+
+  function getDefaultDailyDate(month) {
+    const now = new Date();
+    const ty = now.getFullYear();
+    const tm = now.getMonth() + 1;
+    const td = now.getDate();
+    const y = Number(month && month.year) || ty;
+    const m = Number(month && month.month) || tm;
+    const maxDay = new Date(y, m, 0).getDate();
+    const d = Math.min(td, maxDay);
+    return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  }
+
   function isInvestmentType(type) {
     return type === 'investment' || type === 'emergency';
   }
@@ -170,14 +216,18 @@
     const totalInvested = month.allocations
       .filter((it) => isInvestmentType(it.type))
       .reduce((s, it) => s + (Number(it.amount) || 0), 0);
-    const totalExpenses = totalAllocation - totalInvested;
-    const netCash = totalIncome - totalAllocation;
+    const dailyList = Array.isArray(month.dailyExpenses) ? month.dailyExpenses : [];
+    const totalDailyExpenses = dailyList.reduce((s, it) => s + (Number(it.amount) || 0), 0);
+    const totalExpenses = (totalAllocation - totalInvested) + totalDailyExpenses;
+    const netCash = totalIncome - totalAllocation - totalDailyExpenses;
     const activeAllocCount = month.allocations.filter((it) => (Number(it.amount) || 0) > 0).length;
     const investRate = totalIncome > 0 ? totalInvested / totalIncome : 0;
     return {
       totalIncome,
       totalAllocation,
       totalInvested,
+      totalDailyExpenses,
+      dailyCount: dailyList.length,
       totalExpenses,
       netCash,
       activeAllocCount,
@@ -626,133 +676,222 @@
     `;
   }
 
+  function renderDailyExpensesCard(month, met) {
+    const dailyList = Array.isArray(month.dailyExpenses) ? month.dailyExpenses : [];
+    const grouped = new Map();
+    dailyList.forEach((item) => {
+      const key = item.date || getDefaultDailyDate(month);
+      if (!grouped.has(key)) grouped.set(key, []);
+      grouped.get(key).push(item);
+    });
+
+    const sortedDates = Array.from(grouped.keys()).sort((a, b) => b.localeCompare(a));
+
+    return `
+      <section class="daily-card" aria-label="Pengeluaran Harian ${escapeHtml(month.label)}">
+        <div class="daily-card-head">
+          <div class="daily-head-left">
+            <span class="daily-head-title">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#2563EB" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+              PENGELUARAN HARIAN
+            </span>
+            <span class="daily-head-sub">
+              ${met.totalDailyExpenses > 0
+                ? `Total <strong style="color:var(--danger)" class="tabular">-${escapeHtml(formatRp(met.totalDailyExpenses))}</strong> • Potong Sisa Kas`
+                : 'Otomatis memotong dari Sisa Kas'}
+            </span>
+          </div>
+          <div class="daily-head-right">
+            <button class="daily-btn-add" data-action="add-daily" data-month-id="${escapeHtml(month.id)}">+ Tambah</button>
+          </div>
+        </div>
+
+        ${sortedDates.length ? `
+          <div class="daily-groups">
+            ${sortedDates.map((dateStr) => {
+              const items = grouped.get(dateStr).slice().reverse();
+              const dayTotal = items.reduce((s, it) => s + (Number(it.amount) || 0), 0);
+              const parts = formatDailyDateParts(dateStr);
+              return `
+                <div class="daily-group">
+                  <div class="daily-group-head">
+                    <div class="daily-date-left">
+                      <span class="daily-date-num tabular">${escapeHtml(parts.day)}</span>
+                      <div class="daily-date-meta">
+                        <span class="daily-date-my tabular">${escapeHtml(parts.monthYear)}</span>
+                        ${parts.weekday ? `<span class="daily-weekday-pill">${escapeHtml(parts.weekday)}</span>` : ''}
+                      </div>
+                    </div>
+                    <span class="daily-group-total tabular">${escapeHtml(formatRp(dayTotal))}</span>
+                  </div>
+                  <div class="daily-rows">
+                    ${items.map((item) => {
+                      const dotColor = getDailyCategoryColor(item.category);
+                      return `
+                        <div class="daily-row" data-action="edit-daily"
+                          data-month-id="${escapeHtml(month.id)}" data-daily-id="${escapeHtml(item.id)}">
+                          <div class="daily-row-left">
+                            <span class="daily-cat-dot" style="background:${dotColor}"></span>
+                            <div class="daily-row-info">
+                              <span class="daily-row-cat">${escapeHtml(item.category || 'Lainnya')}</span>
+                              ${item.note ? `<span class="daily-row-note">${escapeHtml(item.note)}</span>` : ''}
+                            </div>
+                          </div>
+                          <span class="daily-row-amount tabular">${escapeHtml(formatRp(item.amount))}</span>
+                        </div>
+                      `;
+                    }).join('')}
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        ` : `
+          <div class="daily-empty">
+            <p>Belum ada pengeluaran harian tercatat di bulan ini.</p>
+            <button class="btn-secondary" data-action="add-daily" data-month-id="${escapeHtml(month.id)}">+ Catat Pengeluaran Pertama</button>
+          </div>
+        `}
+      </section>
+    `;
+  }
+
   function renderMonthCard(month) {
     const met = computeMonthMetrics(month);
     const selSlice = state.selectedSlices[month.id] || null;
     const netClass = met.netCash > 0 ? 'surplus' : (met.netCash < 0 ? 'deficit' : '');
+    const netSub = met.netCash < 0
+      ? 'Defisit'
+      : (met.totalDailyExpenses > 0
+        ? `Terpakai ${formatRpCompact(met.totalDailyExpenses)}`
+        : (met.netCash === 0 ? 'Seimbang' : 'Surplus'));
 
     return `
-      <article class="month-card" data-month-card="${escapeHtml(month.id)}">
-        <div class="month-card-head">
-          <div>
-            <p class="mc-eyebrow">MONTHLY CASH FLOW</p>
-            <h2 class="mc-title">${escapeHtml(month.label)}</h2>
-          </div>
-          <div class="mc-actions">
-            <button class="icon-btn" title="Kelola Bulan" data-action="manage-month" data-month-id="${escapeHtml(month.id)}" aria-label="Kelola bulan ${escapeHtml(month.label)}">
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
-            </button>
-            <button class="icon-btn danger" title="Hapus Bulan" data-action="delete-month" data-month-id="${escapeHtml(month.id)}" aria-label="Hapus bulan ${escapeHtml(month.label)}">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
-            </button>
-          </div>
-        </div>
-
-        <!-- Donut Allocation Card -->
-        <div class="donut-panel">
-          <div class="donut-panel-head">
-            <span class="donut-panel-title">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#2563EB" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg>
-              PORSI ALOKASI DANA
-            </span>
-            <span class="donut-panel-count">${met.activeAllocCount} pos aktif</span>
-          </div>
-          ${renderDonutSVG(month, met)}
-        </div>
-
-        <!-- 3 KPI Boxes -->
-        <div class="kpi-strip">
-          <div class="kpi-box">
-            <span class="kpi-label">Total Income</span>
-            <span class="kpi-val tabular">${escapeHtml(formatRp(met.totalIncome))}</span>
-            <span class="kpi-sub">100%</span>
-          </div>
-          <div class="kpi-box highlight">
-            <span class="kpi-label">Diinvestasikan</span>
-            <span class="kpi-val tabular">${escapeHtml(formatRp(met.totalInvested))}</span>
-            <span class="kpi-sub tabular">${escapeHtml(formatPct(met.investRate))}</span>
-          </div>
-          <div class="kpi-box ${netClass}">
-            <span class="kpi-label">Sisa Kas</span>
-            <span class="kpi-val tabular">${escapeHtml(formatRp(met.netCash))}</span>
-            <span class="kpi-sub">${met.netCash === 0 ? 'Seimbang' : (met.netCash > 0 ? 'Surplus' : 'Defisit')}</span>
-          </div>
-        </div>
-
-        <!-- Income Ledger -->
-        <div class="ledger-block">
-          <div class="ledger-head">
-            <span class="ledger-title">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#2563EB" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2"/></svg>
-              INCOME
-            </span>
-            <div class="ledger-head-right">
-              <span class="ledger-col-hint">JUMLAH &amp; PORSI</span>
-              <button class="btn-ghost-blue" data-action="add-item" data-month-id="${escapeHtml(month.id)}" data-section="income">+ Tambah</button>
+      <div class="month-column-wrap">
+        <article class="month-card" data-month-card="${escapeHtml(month.id)}">
+          <div class="month-card-head">
+            <div>
+              <p class="mc-eyebrow">MONTHLY CASH FLOW</p>
+              <h2 class="mc-title">${escapeHtml(month.label)}</h2>
+            </div>
+            <div class="mc-actions">
+              <button class="icon-btn" title="Kelola Bulan" data-action="manage-month" data-month-id="${escapeHtml(month.id)}" aria-label="Kelola bulan ${escapeHtml(month.label)}">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
+              </button>
+              <button class="icon-btn danger" title="Hapus Bulan" data-action="delete-month" data-month-id="${escapeHtml(month.id)}" aria-label="Hapus bulan ${escapeHtml(month.label)}">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+              </button>
             </div>
           </div>
-          <div class="ledger-rows">
-            ${month.income.map((item) => {
-              const amt = Number(item.amount) || 0;
-              const pct = met.totalIncome !== 0 ? amt / met.totalIncome : 0;
-              return `
-                <div class="ledger-row ${amt === 0 ? 'is-zero' : ''}" data-action="edit-item"
-                  data-month-id="${escapeHtml(month.id)}" data-section="income" data-item-id="${escapeHtml(item.id)}">
-                  <div class="row-left">
-                    <div class="row-info">
-                      <span class="row-name">${escapeHtml(item.name)}</span>
-                      ${item.note ? `<span class="row-note">${escapeHtml(item.note)}</span>` : ''}
-                    </div>
-                  </div>
-                  <div class="row-right tabular">
-                    <span class="row-amount ${amt < 0 ? 'is-negative' : ''}">${escapeHtml(formatRp(amt))}</span>
-                    <span class="row-pct">${escapeHtml(formatPct(pct))}</span>
-                  </div>
-                </div>
-              `;
-            }).join('')}
-          </div>
-        </div>
 
-        <!-- Budget Allocation Ledger -->
-        <div class="ledger-block">
-          <div class="ledger-head">
-            <span class="ledger-title">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#2563EB" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/></svg>
-              ALOKASI DANA
-            </span>
-            <div class="ledger-head-right">
-              <span class="ledger-col-hint">JUMLAH &amp; PORSI</span>
-              <button class="btn-ghost-blue" data-action="add-item" data-month-id="${escapeHtml(month.id)}" data-section="allocations">+ Tambah</button>
+          <!-- Donut Allocation Card -->
+          <div class="donut-panel">
+            <div class="donut-panel-head">
+              <span class="donut-panel-title">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#2563EB" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg>
+                PORSI ALOKASI DANA
+              </span>
+              <span class="donut-panel-count">${met.activeAllocCount} pos aktif</span>
+            </div>
+            ${renderDonutSVG(month, met)}
+          </div>
+
+          <!-- 3 KPI Boxes -->
+          <div class="kpi-strip">
+            <div class="kpi-box">
+              <span class="kpi-label">Total Income</span>
+              <span class="kpi-val tabular">${escapeHtml(formatRp(met.totalIncome))}</span>
+              <span class="kpi-sub">100%</span>
+            </div>
+            <div class="kpi-box highlight">
+              <span class="kpi-label">Diinvestasikan</span>
+              <span class="kpi-val tabular">${escapeHtml(formatRp(met.totalInvested))}</span>
+              <span class="kpi-sub tabular">${escapeHtml(formatPct(met.investRate))}</span>
+            </div>
+            <div class="kpi-box ${netClass}">
+              <span class="kpi-label">Sisa Kas</span>
+              <span class="kpi-val tabular">${escapeHtml(formatRp(met.netCash))}</span>
+              <span class="kpi-sub tabular">${escapeHtml(netSub)}</span>
             </div>
           </div>
-          <div class="ledger-rows">
-            ${month.allocations.map((item, idx) => {
-              const amt = Number(item.amount) || 0;
-              const color = getCategoryColor(item, idx);
-              const pct = met.totalIncome > 0 ? amt / met.totalIncome : 0;
-              const isSelected = selSlice === item.id;
-              return `
-                <div class="ledger-row ${amt === 0 ? 'is-zero' : ''} ${isSelected ? 'active-slice' : ''}"
-                  data-action="edit-item" data-month-id="${escapeHtml(month.id)}"
-                  data-section="allocations" data-item-id="${escapeHtml(item.id)}">
-                  <div class="row-left">
-                    <span class="row-dot" style="background:${color}"></span>
-                    <div class="row-info">
-                      <span class="row-name">${escapeHtml(item.name)}</span>
-                      ${item.note ? `<span class="row-note">${escapeHtml(item.note)}</span>` : ''}
+
+          <!-- Income Ledger -->
+          <div class="ledger-block">
+            <div class="ledger-head">
+              <span class="ledger-title">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#2563EB" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2"/></svg>
+                INCOME
+              </span>
+              <div class="ledger-head-right">
+                <span class="ledger-col-hint">JUMLAH &amp; PORSI</span>
+                <button class="btn-ghost-blue" data-action="add-item" data-month-id="${escapeHtml(month.id)}" data-section="income">+ Tambah</button>
+              </div>
+            </div>
+            <div class="ledger-rows">
+              ${month.income.map((item) => {
+                const amt = Number(item.amount) || 0;
+                const pct = met.totalIncome !== 0 ? amt / met.totalIncome : 0;
+                return `
+                  <div class="ledger-row ${amt === 0 ? 'is-zero' : ''}" data-action="edit-item"
+                    data-month-id="${escapeHtml(month.id)}" data-section="income" data-item-id="${escapeHtml(item.id)}">
+                    <div class="row-left">
+                      <div class="row-info">
+                        <span class="row-name">${escapeHtml(item.name)}</span>
+                        ${item.note ? `<span class="row-note">${escapeHtml(item.note)}</span>` : ''}
+                      </div>
+                    </div>
+                    <div class="row-right tabular">
+                      <span class="row-amount ${amt < 0 ? 'is-negative' : ''}">${escapeHtml(formatRp(amt))}</span>
+                      <span class="row-pct">${escapeHtml(formatPct(pct))}</span>
                     </div>
                   </div>
-                  <div class="row-right tabular">
-                    <span class="row-amount">${escapeHtml(formatRp(amt))}</span>
-                    <span class="row-pct">${escapeHtml(formatPct(pct))}</span>
-                  </div>
-                </div>
-              `;
-            }).join('')}
+                `;
+              }).join('')}
+            </div>
           </div>
-        </div>
-      </article>
+
+          <!-- Budget Allocation Ledger -->
+          <div class="ledger-block">
+            <div class="ledger-head">
+              <span class="ledger-title">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#2563EB" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/></svg>
+                ALOKASI DANA
+              </span>
+              <div class="ledger-head-right">
+                <span class="ledger-col-hint">JUMLAH &amp; PORSI</span>
+                <button class="btn-ghost-blue" data-action="add-item" data-month-id="${escapeHtml(month.id)}" data-section="allocations">+ Tambah</button>
+              </div>
+            </div>
+            <div class="ledger-rows">
+              ${month.allocations.map((item, idx) => {
+                const amt = Number(item.amount) || 0;
+                const color = getCategoryColor(item, idx);
+                const pct = met.totalIncome > 0 ? amt / met.totalIncome : 0;
+                const isSelected = selSlice === item.id;
+                return `
+                  <div class="ledger-row ${amt === 0 ? 'is-zero' : ''} ${isSelected ? 'active-slice' : ''}"
+                    data-action="edit-item" data-month-id="${escapeHtml(month.id)}"
+                    data-section="allocations" data-item-id="${escapeHtml(item.id)}">
+                    <div class="row-left">
+                      <span class="row-dot" style="background:${color}"></span>
+                      <div class="row-info">
+                        <span class="row-name">${escapeHtml(item.name)}</span>
+                        ${item.note ? `<span class="row-note">${escapeHtml(item.note)}</span>` : ''}
+                      </div>
+                    </div>
+                    <div class="row-right tabular">
+                      <span class="row-amount">${escapeHtml(formatRp(amt))}</span>
+                      <span class="row-pct">${escapeHtml(formatPct(pct))}</span>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        </article>
+
+        ${renderDailyExpensesCard(month, met)}
+      </div>
     `;
   }
 
@@ -805,7 +944,7 @@
     const summary = computePortfolioSummary();
     const n = state.months.length || 1;
 
-    // Aggregate top expense categories across all months
+    // Aggregate top expense categories across all months (allocations + daily expenses)
     const expMap = new Map();
     state.months.forEach((m) => {
       m.allocations.forEach((it, idx) => {
@@ -818,6 +957,12 @@
         const prev = expMap.get(groupName) || { name: groupName, amount: 0, color: getCategoryColor(it, idx) };
         prev.amount += Number(it.amount) || 0;
         expMap.set(groupName, prev);
+      });
+      (Array.isArray(m.dailyExpenses) ? m.dailyExpenses : []).forEach((d) => {
+        const cat = (d.category || 'Lainnya').trim();
+        const prev = expMap.get(cat) || { name: cat, amount: 0, color: getDailyCategoryColor(cat) };
+        prev.amount += Number(d.amount) || 0;
+        expMap.set(cat, prev);
       });
     });
     const expensesSorted = Array.from(expMap.values())
@@ -1263,7 +1408,7 @@
         }));
       }
 
-      state.months.push({ id: newId, label, year: yNum, month: mNum, income, allocations });
+      state.months.push({ id: newId, label, year: yNum, month: mNum, income, allocations, dailyExpenses: [] });
       state.selectedMonthId = newId;
       state.activeTab = 'cashflow';
       saveState();
@@ -1271,6 +1416,166 @@
       renderAll();
       showToast(`${label} ditambahkan`);
     });
+  }
+
+  function openDailyExpenseEditor(monthId, dailyId = null) {
+    const month = state.months.find((m) => m.id === monthId);
+    if (!month) return;
+    if (!Array.isArray(month.dailyExpenses)) month.dailyExpenses = [];
+    const existing = dailyId ? month.dailyExpenses.find((d) => d.id === dailyId) : null;
+
+    const initialDate = existing ? existing.date : getDefaultDailyDate(month);
+    const initialCategory = existing ? (existing.category || 'Makanan') : 'Makanan';
+    const initialAmount = existing ? String(existing.amount) : '';
+    const initialNote = existing ? (existing.note || '') : '';
+    const met = computeMonthMetrics(month);
+    const availableBeforeThis = met.netCash + (existing ? (Number(existing.amount) || 0) : 0);
+
+    openModal(`
+      <div class="sheet-handle"></div>
+      <div class="sheet-head">
+        <h3 class="sheet-title">${existing ? 'Edit Pengeluaran Harian' : 'Tambah Pengeluaran Harian'}</h3>
+        <button class="icon-btn" data-action="close-modal" aria-label="Tutup">&times;</button>
+      </div>
+      <form id="daily-editor-form" class="form-stack">
+        <div class="field">
+          <label for="d-date">Tanggal</label>
+          <input id="d-date" class="input-control tabular" type="date" required value="${escapeHtml(initialDate)}" />
+        </div>
+
+        <div class="field">
+          <label for="d-category">Kategori</label>
+          <div class="cat-chips-grid" id="d-cat-chips" style="margin-bottom:8px;">
+            ${DAILY_CATEGORIES.map((cat) => `
+              <button type="button" class="cat-chip ${cat.toLowerCase() === initialCategory.toLowerCase() ? 'active' : ''}" data-cat-pick="${escapeHtml(cat)}">${escapeHtml(cat)}</button>
+            `).join('')}
+          </div>
+          <input id="d-category" class="input-control" type="text" required
+            placeholder="Pilih di atas atau ketik kategori sendiri"
+            value="${escapeHtml(initialCategory)}" />
+        </div>
+
+        <div class="field">
+          <label for="d-amount">Nominal (Rp) — otomatis memotong Sisa Kas</label>
+          <input id="d-amount" class="input-control tabular" type="text" inputmode="text" required
+            placeholder="Contoh: 25000 atau 15000+10000"
+            value="${escapeHtml(initialAmount)}" />
+          <div class="math-preview">
+            <span>Sisa Kas setelah ini:</span>
+            <strong id="d-sisa-preview" class="tabular">${escapeHtml(formatRp(availableBeforeThis - (existing ? (Number(existing.amount) || 0) : 0)))}</strong>
+          </div>
+          <div class="quick-chips">
+            <button type="button" class="quick-chip" data-d-add="5000">+5rb</button>
+            <button type="button" class="quick-chip" data-d-add="10000">+10rb</button>
+            <button type="button" class="quick-chip" data-d-add="15000">+15rb</button>
+            <button type="button" class="quick-chip" data-d-add="20000">+20rb</button>
+            <button type="button" class="quick-chip" data-d-add="50000">+50rb</button>
+            <button type="button" class="quick-chip" data-d-add="100000">+100rb</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="d-note">Catatan (opsional)</label>
+          <input id="d-note" class="input-control" type="text"
+            placeholder="Misal: Makan siang, Pertamax, Kopi"
+            value="${escapeHtml(initialNote)}" />
+        </div>
+
+        <div class="sheet-footer">
+          ${existing ? `<button type="button" class="btn-danger-soft" id="btn-delete-daily">Hapus</button>` : ''}
+          <button type="submit" class="btn-primary">${existing ? 'Simpan Perubahan' : 'Simpan Pengeluaran'}</button>
+        </div>
+      </form>
+    `);
+
+    const catInput = document.getElementById('d-category');
+    const amountInput = document.getElementById('d-amount');
+    const sisaPreview = document.getElementById('d-sisa-preview');
+
+    const syncCatChips = () => {
+      const cur = catInput.value.trim().toLowerCase();
+      document.querySelectorAll('[data-cat-pick]').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.catPick.toLowerCase() === cur);
+      });
+    };
+
+    document.querySelectorAll('[data-cat-pick]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        catInput.value = btn.dataset.catPick;
+        syncCatChips();
+      });
+    });
+    catInput.addEventListener('input', syncCatChips);
+
+    const updateSisaPreview = () => {
+      const val = parseAmountExpression(amountInput.value);
+      if (isNaN(val) || val < 0) {
+        sisaPreview.textContent = 'Format angka tidak valid';
+        sisaPreview.style.color = 'var(--danger)';
+        return;
+      }
+      const nextSisa = availableBeforeThis - val;
+      sisaPreview.textContent = formatRp(nextSisa);
+      sisaPreview.style.color = nextSisa < 0 ? 'var(--danger)' : (nextSisa > 0 ? 'var(--success)' : 'var(--blue-primary)');
+    };
+    amountInput.addEventListener('input', updateSisaPreview);
+    updateSisaPreview();
+
+    document.querySelectorAll('[data-d-add]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const cur = parseAmountExpression(amountInput.value);
+        const base = isNaN(cur) || cur < 0 ? 0 : cur;
+        amountInput.value = String(base + Number(btn.dataset.dAdd));
+        updateSisaPreview();
+      });
+    });
+
+    const delBtn = document.getElementById('btn-delete-daily');
+    if (delBtn) {
+      delBtn.addEventListener('click', () => {
+        month.dailyExpenses = month.dailyExpenses.filter((d) => d.id !== dailyId);
+        saveState();
+        closeModal();
+        renderAll();
+        showToast('Pengeluaran dihapus & Sisa Kas diperbarui');
+      });
+    }
+
+    document.getElementById('daily-editor-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const date = document.getElementById('d-date').value;
+      const category = catInput.value.trim() || 'Lainnya';
+      const amount = parseAmountExpression(amountInput.value);
+      const note = document.getElementById('d-note').value.trim();
+
+      if (!date) return showToast('Pilih tanggal terlebih dahulu');
+      if (isNaN(amount) || amount <= 0) return showToast('Masukkan nominal lebih dari Rp 0');
+
+      if (existing) {
+        existing.date = date;
+        existing.category = category;
+        existing.amount = amount;
+        existing.note = note;
+        showToast('Pengeluaran harian diperbarui');
+      } else {
+        month.dailyExpenses.push({
+          id: uid(),
+          date,
+          category,
+          amount,
+          note
+        });
+        showToast(`-${formatRp(amount)} dicatat (potong Sisa Kas)`);
+      }
+
+      saveState();
+      closeModal();
+      renderAll();
+    });
+
+    if (!existing) {
+      setTimeout(() => amountInput.focus(), 60);
+    }
   }
 
   function openManageMonthModal(monthId) {
@@ -1313,7 +1618,8 @@
         year: month.year,
         month: month.month,
         income: month.income.map((i) => ({ ...i, id: uid() })),
-        allocations: month.allocations.map((a) => ({ ...a, id: uid() }))
+        allocations: month.allocations.map((a) => ({ ...a, id: uid() })),
+        dailyExpenses: []
       };
       state.months.push(copy);
       state.selectedMonthId = copy.id;
@@ -1351,10 +1657,13 @@
   }
 
   function exportCSV() {
-    const rows = [['Bulan', 'Bagian', 'Pos', 'Kategori', 'Nominal', 'Catatan']];
+    const rows = [['Bulan', 'Bagian', 'Pos / Tanggal', 'Kategori', 'Nominal', 'Catatan']];
     state.months.forEach((m) => {
       m.income.forEach((i) => rows.push([m.label, 'Income', i.name, 'income', i.amount, i.note || '']));
       m.allocations.forEach((a) => rows.push([m.label, 'Alokasi Dana', a.name, a.type, a.amount, a.note || '']));
+      (Array.isArray(m.dailyExpenses) ? m.dailyExpenses : []).forEach((d) => {
+        rows.push([m.label, 'Pengeluaran Harian', d.date, d.category, d.amount, d.note || '']);
+      });
     });
     const csv = rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
     downloadFile('my-cashflow-export.csv', '\uFEFF' + csv, 'text/csv;charset=utf-8');
@@ -1447,6 +1756,10 @@
         openItemEditor(actionEl.dataset.monthId, actionEl.dataset.section, null);
       } else if (action === 'edit-item') {
         openItemEditor(actionEl.dataset.monthId, actionEl.dataset.section, actionEl.dataset.itemId);
+      } else if (action === 'add-daily') {
+        openDailyExpenseEditor(actionEl.dataset.monthId, null);
+      } else if (action === 'edit-daily') {
+        openDailyExpenseEditor(actionEl.dataset.monthId, actionEl.dataset.dailyId);
       } else if (action === 'manage-month') {
         openManageMonthModal(actionEl.dataset.monthId);
       } else if (action === 'delete-month') {

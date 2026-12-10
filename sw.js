@@ -1,4 +1,4 @@
-const CACHE_NAME = 'my-cashflow-pwa-v4';
+const CACHE_NAME = 'my-cashflow-pwa-v5';
 const ASSETS = [
   './',
   './index.html',
