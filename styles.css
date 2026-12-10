@@ -371,9 +371,22 @@ button, input, select {
 .hero-top {
   position: relative;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
+}
+
+.hero-main-col {
+  min-width: 0;
+  flex: 1;
+}
+
+.hero-side-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .hero-label {
@@ -395,13 +408,56 @@ button, input, select {
   backdrop-filter: blur(8px);
 }
 
+.hero-fx-badge {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.12);
+  color: #FFFFFF;
+  padding: 4px 9px;
+  border-radius: 10px;
+  cursor: pointer;
+  text-align: right;
+  backdrop-filter: blur(8px);
+  transition: background 0.15s ease, transform 0.14s ease;
+}
+
+.hero-fx-badge:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.hero-fx-badge:active {
+  transform: scale(0.96);
+}
+
+.hero-fx-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: rgba(219, 234, 254, 0.88);
+  text-transform: uppercase;
+}
+
+.hero-fx-val {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #FFFFFF;
+  white-space: nowrap;
+}
+
 .hero-amount {
   position: relative;
   margin: 10px 0 4px;
-  font-size: 30px;
+  font-size: clamp(23px, 6.8vw, 30px);
   font-weight: 800;
   letter-spacing: -0.03em;
   line-height: 1.15;
+  white-space: nowrap;
 }
 
 .hero-meta-row {

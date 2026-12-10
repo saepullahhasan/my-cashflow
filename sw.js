@@ -1,4 +1,4 @@
-const CACHE_NAME = 'my-cashflow-pwa-v8';
+const CACHE_NAME = 'my-cashflow-pwa-v9';
 const ASSETS = [
   './',
   './index.html',
@@ -31,9 +31,12 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
-// Network-first with offline cache fallback so updates reach installed PWAs quickly
+// Network-first for same-origin assets; let cross-origin live APIs (e.g. FX rate) go straight to network
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
+  const reqUrl = new URL(event.request.url);
+  if (reqUrl.origin !== self.location.origin) return;
+
   event.respondWith(
     fetch(event.request)
       .then((response) => {

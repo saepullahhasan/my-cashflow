@@ -53,8 +53,98 @@
     cashflowViewMode: 'grid', // 'single' | 'grid' (desktop toggle; mobile always single)
     selectedChartIdx: null,
     selectedSlices: {},         // monthId -> itemId
-    deferredPrompt: null
+    deferredPrompt: null,
+    fx: {
+      rate: null,
+      updatedAt: null,
+      loading: false
+    }
   };
+
+  const FX_STORAGE_KEY = 'my_cashflow_usd_idr_v1';
+  const FX_TTL_MS = 15 * 60 * 1000;
+
+  function loadFxCache() {
+    try {
+      const raw = localStorage.getItem(FX_STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed.rate === 'number' && parsed.rate > 0) {
+        state.fx.rate = parsed.rate;
+        state.fx.updatedAt = parsed.updatedAt || null;
+      }
+    } catch (err) {}
+  }
+
+  function saveFxCache(rate) {
+    const nowIso = new Date().toISOString();
+    state.fx.rate = rate;
+    state.fx.updatedAt = nowIso;
+    try {
+      localStorage.setItem(FX_STORAGE_KEY, JSON.stringify({ rate, updatedAt: nowIso }));
+    } catch (err) {}
+  }
+
+  async function fetchJsonWithTimeout(url, timeoutMs = 6000) {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    try {
+      const res = await fetch(url, controller ? { signal: controller.signal } : undefined);
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return await res.json();
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  async function fetchUsdToIdr(force = false) {
+    if (state.fx.loading) return;
+    if (!force && state.fx.rate && state.fx.updatedAt) {
+      const age = Date.now() - new Date(state.fx.updatedAt).getTime();
+      if (isFinite(age) && age < FX_TTL_MS) return;
+    }
+
+    state.fx.loading = true;
+    if (state.activeTab === 'overview') renderOverview();
+
+    const providers = [
+      async () => {
+        const d = await fetchJsonWithTimeout('https://open.er-api.com/v6/latest/USD');
+        return d && d.rates && Number(d.rates.IDR);
+      },
+      async () => {
+        const d = await fetchJsonWithTimeout('https://api.frankfurter.app/latest?from=USD&to=IDR');
+        return d && d.rates && Number(d.rates.IDR);
+      },
+      async () => {
+        const d = await fetchJsonWithTimeout('https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/usd.json');
+        return d && d.usd && Number(d.usd.idr);
+      }
+    ];
+
+    let fetchedRate = null;
+    for (const loadProvider of providers) {
+      try {
+        const rate = await loadProvider();
+        if (rate && isFinite(rate) && rate > 1000) {
+          fetchedRate = rate;
+          break;
+        }
+      } catch (err) {
+        // try next fallback provider
+      }
+    }
+
+    state.fx.loading = false;
+    if (fetchedRate) {
+      saveFxCache(fetchedRate);
+      if (force) showToast(`Kurs USD/IDR diperbarui: ${formatRp(fetchedRate)}`);
+    } else if (force) {
+      showToast(state.fx.rate ? 'Offline — menampilkan kurs terakhir' : 'Gagal memuat kurs (offline)');
+    }
+
+    if (state.activeTab === 'overview') renderOverview();
+  }
 
   // ==========================================================================
   // Persistence & Helpers
@@ -591,18 +681,33 @@
     const activePoint = series[state.selectedChartIdx];
     const lastSeries = series[series.length - 1];
 
+    const fxValText = state.fx.loading && !state.fx.rate
+      ? 'Memuat...'
+      : (state.fx.rate ? formatRp(state.fx.rate) : 'Offline');
+
     root.innerHTML = `
       <div class="stack-md">
         <!-- Hero Fintech Card -->
         <section class="hero-card">
           <div class="hero-top">
-            <span class="hero-label">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></svg>
-              Total Dana Investasi &amp; Tabungan
-            </span>
-            <span class="hero-badge">${state.months.length} Bulan</span>
+            <div class="hero-main-col">
+              <span class="hero-label">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></svg>
+                Total Dana Investasi &amp; Tabungan
+              </span>
+              <div class="hero-amount tabular">${escapeHtml(formatRp(summary.totalPortfolio))}</div>
+            </div>
+            <div class="hero-side-col">
+              <span class="hero-badge">${state.months.length} Bulan</span>
+              <button type="button" class="hero-fx-badge" data-action="refresh-fx" title="Ketuk untuk perbarui kurs USD/IDR">
+                <span class="hero-fx-label">
+                  1 USD
+                  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+                </span>
+                <span class="hero-fx-val tabular">${escapeHtml(fxValText)}</span>
+              </button>
+            </div>
           </div>
-          <div class="hero-amount tabular">${escapeHtml(formatRp(summary.totalPortfolio))}</div>
           <div class="hero-meta-row">
             <div class="hero-meta-item">
               <span class="hero-meta-label">Setoran Bulan Terakhir</span>
@@ -1855,6 +1960,8 @@
           renderAll();
           showToast('Data dikembalikan ke data awal');
         });
+      } else if (action === 'refresh-fx') {
+        fetchUsdToIdr(true);
       } else if (action === 'install-pwa' && state.deferredPrompt) {
         state.deferredPrompt.prompt();
         state.deferredPrompt.userChoice.then(() => {
@@ -1872,6 +1979,10 @@
       if (state.activeTab === 'cashflow') renderCashflow();
     });
 
+    window.addEventListener('online', () => {
+      fetchUsdToIdr(false);
+    });
+
     window.addEventListener('beforeinstallprompt', (e) => {
       e.preventDefault();
       state.deferredPrompt = e;
@@ -1887,8 +1998,10 @@
 
   function init() {
     loadState();
+    loadFxCache();
     setupEvents();
     renderAll();
+    fetchUsdToIdr(false);
     registerSW();
   }
 
