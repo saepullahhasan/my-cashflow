@@ -1100,6 +1100,9 @@
       ? state.months
       : [state.months.find((m) => m.id === state.selectedMonthId)];
 
+    const prevGrid = root.querySelector('.cashflow-grid.multi-col');
+    const prevScroll = prevGrid ? prevGrid.scrollLeft : null;
+
     root.innerHTML = `
       <div class="month-toolbar">
         <div class="month-pills" role="tablist" aria-label="Pilih Bulan">
@@ -1110,6 +1113,12 @@
             </button>
           `).join('')}
         </div>
+        ${isDesktopGrid && state.months.length > 3 ? `
+          <div class="cf-scroll-nav">
+            <button class="cf-scroll-btn" data-action="cf-scroll" data-dir="-1" aria-label="Geser ke kiri">&#8249;</button>
+            <button class="cf-scroll-btn" data-action="cf-scroll" data-dir="1" aria-label="Geser ke kanan">&#8250;</button>
+          </div>
+        ` : ''}
         <div class="view-mode-toggle" aria-label="Mode tampilan">
           <button class="view-mode-btn ${state.cashflowViewMode === 'single' ? 'active' : ''}" data-action="set-cf-mode" data-mode="single">1 Bulan</button>
           <button class="view-mode-btn ${state.cashflowViewMode === 'grid' ? 'active' : ''}" data-action="set-cf-mode" data-mode="grid">Semua</button>
@@ -1120,6 +1129,45 @@
         ${monthsToRender.map((m) => renderMonthCard(m)).join('')}
       </div>
     `;
+
+    if (isDesktopGrid) {
+      const grid = root.querySelector('.cashflow-grid.multi-col');
+      if (grid) {
+        grid.style.scrollBehavior = 'auto';
+        if (prevScroll !== null) {
+          grid.scrollLeft = prevScroll;
+        } else {
+          // First open: show the latest months
+          grid.scrollLeft = grid.scrollWidth;
+        }
+        grid.style.scrollBehavior = '';
+        updateCfScrollButtons(grid);
+        grid.addEventListener('scroll', () => updateCfScrollButtons(grid), { passive: true });
+      }
+    }
+  }
+
+  function updateCfScrollButtons(grid) {
+    const root = document.getElementById('view-cashflow');
+    const btns = root.querySelectorAll('.cf-scroll-btn');
+    if (!btns.length) return;
+    const max = grid.scrollWidth - grid.clientWidth - 2;
+    btns.forEach((b) => {
+      b.disabled = Number(b.dataset.dir) < 0 ? grid.scrollLeft <= 2 : grid.scrollLeft >= max;
+    });
+  }
+
+  function scrollCashflowToMonth(monthId) {
+    const grid = document.querySelector('#view-cashflow .cashflow-grid.multi-col');
+    if (!grid) return false;
+    const card = grid.querySelector(`[data-month-card="${CSS.escape(monthId)}"]`);
+    const col = card && card.closest('.month-column-wrap');
+    if (!col) return false;
+    const left = col.getBoundingClientRect().left - grid.getBoundingClientRect().left + grid.scrollLeft;
+    grid.scrollTo({ left, behavior: 'smooth' });
+    col.classList.add('flash');
+    setTimeout(() => col.classList.remove('flash'), 1200);
+    return true;
   }
 
   function renderAnalytics() {
@@ -1944,8 +1992,16 @@
         window.scrollTo({ top: 0, behavior: 'smooth' });
       } else if (action === 'select-month') {
         state.selectedMonthId = actionEl.dataset.monthId;
+        if (state.cashflowViewMode === 'grid' && scrollCashflowToMonth(actionEl.dataset.monthId)) return;
         state.cashflowViewMode = 'single';
         renderCashflow();
+      } else if (action === 'cf-scroll') {
+        const grid = document.querySelector('#view-cashflow .cashflow-grid.multi-col');
+        if (grid) {
+          const col = grid.querySelector('.month-column-wrap');
+          const step = col ? col.getBoundingClientRect().width + 14 : grid.clientWidth / 3;
+          grid.scrollBy({ left: Number(actionEl.dataset.dir) * step, behavior: 'smooth' });
+        }
       } else if (action === 'set-cf-mode') {
         state.cashflowViewMode = actionEl.dataset.mode;
         renderCashflow();
