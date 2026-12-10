@@ -21,7 +21,7 @@
     return [
       {
         id: 'sample-1',
-        label: 'CONTOH BULAN 1',
+        label: 'JANUARI 2026',
         year: 2026,
         month: 1,
         income: [
@@ -1579,15 +1579,268 @@
     setTimeout(() => document.getElementById('f-name').focus(), 60);
   }
 
-  function openAddMonthModal() {
-    // Suggest next month after the latest recorded month
-    const last = state.months[state.months.length - 1];
-    let nextMonth = 1;
-    let nextYear = 2027;
-    if (last && last.year && last.month) {
-      nextMonth = last.month === 12 ? 1 : last.month + 1;
-      nextYear = last.month === 12 ? last.year + 1 : last.year;
+  const WHEEL_ITEM_H = 42;
+
+  function resolveMonthYear(m) {
+    const now = new Date();
+    let monthNum = Number(m && m.month);
+    let yearNum = Number(m && m.year);
+    if ((!monthNum || monthNum < 1 || monthNum > 12 || !yearNum) && m && m.label) {
+      const upper = String(m.label).toUpperCase();
+      const foundM = MONTH_NAMES.findIndex((mn) => upper.includes(mn));
+      if (foundM >= 0 && (!monthNum || monthNum < 1 || monthNum > 12)) monthNum = foundM + 1;
+      const yMatch = upper.match(/\b(20\d{2})\b/);
+      if (yMatch && !yearNum) yearNum = Number(yMatch[1]);
     }
+    if (!monthNum || monthNum < 1 || monthNum > 12) monthNum = now.getMonth() + 1;
+    if (!yearNum || yearNum < 2000 || yearNum > 2100) yearNum = now.getFullYear();
+    return { month: monthNum, year: yearNum };
+  }
+
+  function sortMonthsChronologically() {
+    state.months.sort((a, b) => {
+      const ra = resolveMonthYear(a);
+      const rb = resolveMonthYear(b);
+      return (ra.year - rb.year) || (ra.month - rb.month);
+    });
+  }
+
+  function isMonthYearTaken(monthNum, yearNum, excludeId = null) {
+    const targetLabel = `${MONTH_NAMES[monthNum - 1]} ${yearNum}`;
+    return state.months.some((m) => {
+      if (excludeId && m.id === excludeId) return false;
+      return String(m.label || '').trim().toUpperCase() === targetLabel;
+    });
+  }
+
+  function findNextAvailableMonthYear(startMonth, startYear, excludeId = null) {
+    let m = startMonth;
+    let y = startYear;
+    for (let i = 0; i < 240; i++) {
+      if (!isMonthYearTaken(m, y, excludeId)) return { month: m, year: y };
+      m += 1;
+      if (m > 12) {
+        m = 1;
+        y += 1;
+      }
+    }
+    return { month: startMonth, year: startYear };
+  }
+
+  function getCalendarYearsList(focusYear) {
+    const nowY = new Date().getFullYear();
+    let minY = Math.min(2020, nowY - 5, focusYear - 2);
+    let maxY = Math.max(2045, nowY + 15, focusYear + 5);
+    state.months.forEach((m) => {
+      const ry = resolveMonthYear(m).year;
+      if (ry < minY) minY = ry;
+      if (ry > maxY) maxY = ry;
+    });
+    const list = [];
+    for (let y = minY; y <= maxY; y++) list.push(y);
+    return list;
+  }
+
+  function renderMonthYearWheelHtml(years) {
+    return `
+      <div class="wheel-field">
+        <div class="wheel-field-top">
+          <span class="wheel-field-label">Pilih Bulan &amp; Tahun</span>
+          <span id="wheel-selected-badge" class="wheel-selected-badge tabular"></span>
+        </div>
+        <div class="wheel-picker-box">
+          <div class="wheel-col-headers">
+            <span>BULAN</span>
+            <span>TAHUN</span>
+          </div>
+          <div class="wheel-drum">
+            <div class="wheel-highlight" aria-hidden="true"></div>
+            <div class="wheel-mask top" aria-hidden="true"></div>
+            <div class="wheel-mask bottom" aria-hidden="true"></div>
+
+            <div id="wheel-col-month" class="wheel-col" role="listbox" tabindex="0" aria-label="Gulir pilihan bulan">
+              <div class="wheel-spacer"></div>
+              ${MONTH_NAMES.map((mn, idx) => `
+                <div class="wheel-item" role="option" data-idx="${idx}" data-val="${idx + 1}">${mn}</div>
+              `).join('')}
+              <div class="wheel-spacer"></div>
+            </div>
+
+            <div class="wheel-divider" aria-hidden="true"></div>
+
+            <div id="wheel-col-year" class="wheel-col wheel-col-year" role="listbox" tabindex="0" aria-label="Gulir pilihan tahun">
+              <div class="wheel-spacer"></div>
+              ${years.map((yr, idx) => `
+                <div class="wheel-item tabular" role="option" data-idx="${idx}" data-val="${yr}">${yr}</div>
+              `).join('')}
+              <div class="wheel-spacer"></div>
+            </div>
+          </div>
+        </div>
+        <div class="wheel-footer-meta">
+          <span class="wheel-hint">Gulir ke atas/bawah atau ketuk untuk memilih</span>
+          <span id="wheel-dup-warn" class="wheel-dup-warn" hidden>Sudah tercatat</span>
+        </div>
+      </div>
+    `;
+  }
+
+  function setupMonthYearWheel({ years, initialMonth, initialYear, excludeMonthId = null }) {
+    const monthCol = document.getElementById('wheel-col-month');
+    const yearCol = document.getElementById('wheel-col-year');
+    const badgeEl = document.getElementById('wheel-selected-badge');
+    const warnEl = document.getElementById('wheel-dup-warn');
+
+    const monthItems = Array.from(monthCol.querySelectorAll('.wheel-item'));
+    const yearItems = Array.from(yearCol.querySelectorAll('.wheel-item'));
+
+    let curMonthIdx = Math.max(0, Math.min(11, (Number(initialMonth) || 1) - 1));
+    let curYearIdx = Math.max(0, years.indexOf(Number(initialYear)));
+    if (curYearIdx < 0) curYearIdx = 0;
+
+    function clampIdx(v, max) {
+      return Math.max(0, Math.min(max, v));
+    }
+
+    function applyVisualClasses(items, activeIdx) {
+      items.forEach((el, i) => {
+        const diff = Math.abs(i - activeIdx);
+        el.classList.toggle('is-selected', diff === 0);
+        el.classList.toggle('is-near', diff === 1);
+        el.setAttribute('aria-selected', diff === 0 ? 'true' : 'false');
+      });
+    }
+
+    function updateReadout() {
+      const mNum = curMonthIdx + 1;
+      const yNum = years[curYearIdx];
+      const label = `${MONTH_NAMES[curMonthIdx]} ${yNum}`;
+      if (badgeEl) badgeEl.textContent = label;
+      const taken = isMonthYearTaken(mNum, yNum, excludeMonthId);
+      if (warnEl) warnEl.hidden = !taken;
+      if (badgeEl) badgeEl.classList.toggle('is-taken', taken);
+    }
+
+    function bindColumn(col, items, getIdx, setIdx) {
+      const maxIdx = items.length - 1;
+      let targetIdx = getIdx();
+      let wheelAnimTimer = null;
+      let lastWheelAt = 0;
+
+      col.addEventListener('scroll', () => {
+        const idx = clampIdx(Math.round(col.scrollTop / WHEEL_ITEM_H), maxIdx);
+        if (idx !== getIdx()) {
+          setIdx(idx);
+          applyVisualClasses(items, idx);
+          updateReadout();
+        }
+        if (!wheelAnimTimer) targetIdx = idx;
+      }, { passive: true });
+
+      // Click any row above/below center to snap it into selection
+      let pointerDragged = false;
+      col.addEventListener('click', (e) => {
+        if (pointerDragged) {
+          pointerDragged = false;
+          return;
+        }
+        const item = e.target.closest('.wheel-item');
+        if (!item) return;
+        const idx = clampIdx(Number(item.dataset.idx), maxIdx);
+        targetIdx = idx;
+        col.scrollTo({ top: idx * WHEEL_ITEM_H, behavior: 'smooth' });
+      });
+
+      // Mouse drag support on desktop/laptop
+      col.addEventListener('mousedown', (e) => {
+        if (e.button !== 0) return;
+        pointerDragged = false;
+        const startY = e.clientY;
+        const startScroll = col.scrollTop;
+        col.classList.add('is-dragging');
+        e.preventDefault();
+
+        const onMove = (ev) => {
+          const dy = ev.clientY - startY;
+          if (Math.abs(dy) > 4) pointerDragged = true;
+          col.scrollTop = startScroll - dy;
+        };
+        const onUp = () => {
+          window.removeEventListener('mousemove', onMove);
+          window.removeEventListener('mouseup', onUp);
+          col.classList.remove('is-dragging');
+          const idx = clampIdx(Math.round(col.scrollTop / WHEEL_ITEM_H), maxIdx);
+          targetIdx = idx;
+          col.scrollTo({ top: idx * WHEEL_ITEM_H, behavior: 'smooth' });
+        };
+        window.addEventListener('mousemove', onMove);
+        window.addEventListener('mouseup', onUp);
+      });
+
+      // Discrete notched mouse-wheel steps cleanly 1 item per notch; trackpad glides natively
+      col.addEventListener('wheel', (e) => {
+        const now = Date.now();
+        const isNotchedMouse = e.deltaMode === 1 || (Math.abs(e.deltaY) >= 80 && (now - lastWheelAt > 45));
+        lastWheelAt = now;
+        if (!isNotchedMouse) return;
+        e.preventDefault();
+        const dir = e.deltaY > 0 ? 1 : -1;
+        const base = wheelAnimTimer ? targetIdx : getIdx();
+        targetIdx = clampIdx(base + dir, maxIdx);
+        clearTimeout(wheelAnimTimer);
+        wheelAnimTimer = setTimeout(() => { wheelAnimTimer = null; }, 260);
+        col.scrollTo({ top: targetIdx * WHEEL_ITEM_H, behavior: 'smooth' });
+      }, { passive: false });
+
+      // Keyboard Up/Down accessibility
+      col.addEventListener('keydown', (e) => {
+        if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+        e.preventDefault();
+        const dir = e.key === 'ArrowDown' ? 1 : -1;
+        targetIdx = clampIdx(getIdx() + dir, maxIdx);
+        col.scrollTo({ top: targetIdx * WHEEL_ITEM_H, behavior: 'smooth' });
+      });
+    }
+
+    bindColumn(monthCol, monthItems, () => curMonthIdx, (v) => { curMonthIdx = v; });
+    bindColumn(yearCol, yearItems, () => curYearIdx, (v) => { curYearIdx = v; });
+
+    function jumpInstant() {
+      monthCol.scrollTop = curMonthIdx * WHEEL_ITEM_H;
+      yearCol.scrollTop = curYearIdx * WHEEL_ITEM_H;
+      applyVisualClasses(monthItems, curMonthIdx);
+      applyVisualClasses(yearItems, curYearIdx);
+      updateReadout();
+    }
+
+    jumpInstant();
+    requestAnimationFrame(jumpInstant);
+
+    return {
+      getSelection() {
+        const mNum = curMonthIdx + 1;
+        const yNum = years[curYearIdx];
+        return {
+          month: mNum,
+          year: yNum,
+          label: `${MONTH_NAMES[curMonthIdx]} ${yNum}`
+        };
+      }
+    };
+  }
+
+  function openAddMonthModal() {
+    const last = state.months[state.months.length - 1];
+    const now = new Date();
+    let startM = now.getMonth() + 1;
+    let startY = now.getFullYear();
+    if (last) {
+      const rl = resolveMonthYear(last);
+      startM = rl.month === 12 ? 1 : rl.month + 1;
+      startY = rl.month === 12 ? rl.year + 1 : rl.year;
+    }
+    const suggested = findNextAvailableMonthYear(startM, startY);
+    const years = getCalendarYearsList(suggested.year);
 
     openModal(`
       <div class="sheet-handle"></div>
@@ -1596,18 +1849,7 @@
         <button class="icon-btn" data-action="close-modal" aria-label="Tutup">&times;</button>
       </div>
       <form id="add-month-form" class="form-stack">
-        <div style="display:grid;grid-template-columns:1.3fr 1fr;gap:10px;">
-          <div class="field">
-            <label for="m-month">Bulan</label>
-            <select id="m-month" class="input-control">
-              ${MONTH_NAMES.map((mn, idx) => `<option value="${idx + 1}" ${idx + 1 === nextMonth ? 'selected' : ''}>${mn}</option>`).join('')}
-            </select>
-          </div>
-          <div class="field">
-            <label for="m-year">Tahun</label>
-            <input id="m-year" class="input-control tabular" type="number" min="2020" max="2040" value="${nextYear}" required />
-          </div>
-        </div>
+        ${renderMonthYearWheelHtml(years)}
 
         <label class="checkbox-row">
           <input type="checkbox" id="m-copy-template" checked />
@@ -1626,11 +1868,19 @@
       </form>
     `);
 
+    const wheel = setupMonthYearWheel({
+      years,
+      initialMonth: suggested.month,
+      initialYear: suggested.year
+    });
+
     document.getElementById('add-month-form').addEventListener('submit', (e) => {
       e.preventDefault();
-      const mNum = Number(document.getElementById('m-month').value);
-      const yNum = Number(document.getElementById('m-year').value);
-      const label = `${MONTH_NAMES[mNum - 1]} ${yNum}`;
+      const { month: mNum, year: yNum, label } = wheel.getSelection();
+      if (isMonthYearTaken(mNum, yNum)) {
+        showToast(`${label} sudah tercatat`);
+        return;
+      }
       const copyTpl = document.getElementById('m-copy-template').checked;
       const copyAmt = document.getElementById('m-copy-amounts').checked;
 
@@ -1662,11 +1912,13 @@
       }
 
       state.months.push({ id: newId, label, year: yNum, month: mNum, income, allocations, dailyExpenses: [] });
+      sortMonthsChronologically();
       state.selectedMonthId = newId;
       state.activeTab = 'cashflow';
       saveState();
       closeModal();
       renderAll();
+      scrollCashflowToMonth(newId);
       showToast(`${label} ditambahkan`);
     });
   }
@@ -1835,6 +2087,9 @@
     const month = state.months.find((m) => m.id === monthId);
     if (!month) return;
 
+    const current = resolveMonthYear(month);
+    const years = getCalendarYearsList(current.year);
+
     openModal(`
       <div class="sheet-handle"></div>
       <div class="sheet-head">
@@ -1842,44 +2097,61 @@
         <button class="icon-btn" data-action="close-modal" aria-label="Tutup">&times;</button>
       </div>
       <form id="rename-month-form" class="form-stack">
-        <div class="field">
-          <label for="rm-label">Nama / Label Bulan</label>
-          <input id="rm-label" class="input-control" type="text" required value="${escapeHtml(month.label)}" />
-        </div>
+        ${renderMonthYearWheelHtml(years)}
         <div class="sheet-footer">
           <button type="button" class="btn-secondary" id="btn-dup-month">Duplikasi</button>
-          <button type="submit" class="btn-primary">Simpan Nama</button>
+          <button type="submit" class="btn-primary">Simpan Bulan</button>
         </div>
       </form>
     `);
 
+    const wheel = setupMonthYearWheel({
+      years,
+      initialMonth: current.month,
+      initialYear: current.year,
+      excludeMonthId: month.id
+    });
+
     document.getElementById('rename-month-form').addEventListener('submit', (e) => {
       e.preventDefault();
-      const val = document.getElementById('rm-label').value.trim().toUpperCase();
-      if (!val) return;
-      month.label = val;
+      const { month: mNum, year: yNum, label } = wheel.getSelection();
+      if (isMonthYearTaken(mNum, yNum, month.id)) {
+        showToast(`${label} sudah tercatat`);
+        return;
+      }
+      month.month = mNum;
+      month.year = yNum;
+      month.label = label;
+      sortMonthsChronologically();
       saveState();
       closeModal();
       renderAll();
-      showToast('Nama bulan diperbarui');
+      scrollCashflowToMonth(month.id);
+      showToast(`Diubah menjadi ${label}`);
     });
 
     document.getElementById('btn-dup-month').addEventListener('click', () => {
+      const startM = current.month === 12 ? 1 : current.month + 1;
+      const startY = current.month === 12 ? current.year + 1 : current.year;
+      const nextSlot = findNextAvailableMonthYear(startM, startY);
+      const dupLabel = `${MONTH_NAMES[nextSlot.month - 1]} ${nextSlot.year}`;
       const copy = {
-        id: uid(),
-        label: month.label + ' (SALINAN)',
-        year: month.year,
-        month: month.month,
+        id: `${nextSlot.year}-${String(nextSlot.month).padStart(2, '0')}_${Date.now().toString(36).slice(-3)}`,
+        label: dupLabel,
+        year: nextSlot.year,
+        month: nextSlot.month,
         income: month.income.map((i) => ({ ...i, id: uid() })),
         allocations: month.allocations.map((a) => ({ ...a, id: uid() })),
         dailyExpenses: []
       };
       state.months.push(copy);
+      sortMonthsChronologically();
       state.selectedMonthId = copy.id;
       saveState();
       closeModal();
       renderAll();
-      showToast('Bulan berhasil diduplikasi');
+      scrollCashflowToMonth(copy.id);
+      showToast(`Diduplikasi ke ${dupLabel}`);
     });
   }
 
