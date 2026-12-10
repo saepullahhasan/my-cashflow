@@ -57,35 +57,56 @@
     fx: {
       rate: null,
       updatedAt: null,
-      loading: false
+      source: null,
+      loading: false,
+      customUrl: ''
     }
   };
 
+  const DEFAULT_FX_URL = 'https://script.google.com/macros/s/AKfycbxrjixEEivZrL2x6_1mztyeChoa28UJt-7kKEh-x6F7SkSC69-H195zg9jVhA8CKz7a/exec';
   const FX_STORAGE_KEY = 'my_cashflow_usd_idr_v1';
-  const FX_TTL_MS = 15 * 60 * 1000;
+  const FX_URL_STORAGE_KEY = 'my_cashflow_fx_url_v1';
+  const FX_TTL_DEFAULT_MS = 15 * 60 * 1000;
+  const FX_TTL_CUSTOM_MS = 5 * 60 * 1000;
 
   function loadFxCache() {
+    state.fx.customUrl = DEFAULT_FX_URL;
     try {
+      const savedUrl = localStorage.getItem(FX_URL_STORAGE_KEY);
+      if (savedUrl && savedUrl.trim().startsWith('https://')) {
+        state.fx.customUrl = savedUrl.trim();
+      }
       const raw = localStorage.getItem(FX_STORAGE_KEY);
       if (!raw) return;
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed.rate === 'number' && parsed.rate > 0) {
         state.fx.rate = parsed.rate;
         state.fx.updatedAt = parsed.updatedAt || null;
+        state.fx.source = parsed.source || null;
       }
     } catch (err) {}
   }
 
-  function saveFxCache(rate) {
-    const nowIso = new Date().toISOString();
-    state.fx.rate = rate;
-    state.fx.updatedAt = nowIso;
+  function saveFxCustomUrl(url) {
+    const clean = String(url || '').trim();
+    state.fx.customUrl = clean || DEFAULT_FX_URL;
     try {
-      localStorage.setItem(FX_STORAGE_KEY, JSON.stringify({ rate, updatedAt: nowIso }));
+      if (clean) localStorage.setItem(FX_URL_STORAGE_KEY, clean);
+      else localStorage.removeItem(FX_URL_STORAGE_KEY);
     } catch (err) {}
   }
 
-  async function fetchJsonWithTimeout(url, timeoutMs = 6000) {
+  function saveFxCache(rate, source) {
+    const nowIso = new Date().toISOString();
+    state.fx.rate = rate;
+    state.fx.updatedAt = nowIso;
+    state.fx.source = source || null;
+    try {
+      localStorage.setItem(FX_STORAGE_KEY, JSON.stringify({ rate, updatedAt: nowIso, source: state.fx.source }));
+    } catch (err) {}
+  }
+
+  async function fetchJsonWithTimeout(url, timeoutMs = 8000) {
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
     try {
@@ -99,35 +120,57 @@
 
   async function fetchUsdToIdr(force = false) {
     if (state.fx.loading) return;
+    const ttl = state.fx.customUrl ? FX_TTL_CUSTOM_MS : FX_TTL_DEFAULT_MS;
     if (!force && state.fx.rate && state.fx.updatedAt) {
       const age = Date.now() - new Date(state.fx.updatedAt).getTime();
-      if (isFinite(age) && age < FX_TTL_MS) return;
+      if (isFinite(age) && age < ttl) return;
     }
 
     state.fx.loading = true;
     if (state.activeTab === 'overview') renderOverview();
 
-    const providers = [
-      async () => {
-        const d = await fetchJsonWithTimeout('https://open.er-api.com/v6/latest/USD');
-        return d && d.rates && Number(d.rates.IDR);
+    const providers = [];
+    if (state.fx.customUrl && state.fx.customUrl.startsWith('https://')) {
+      providers.push({
+        name: 'Google Finance',
+        load: async () => {
+          const d = await fetchJsonWithTimeout(state.fx.customUrl, 10000);
+          return Number((d && d.rate) || (d && d.rates && d.rates.IDR));
+        }
+      });
+    }
+    providers.push(
+      {
+        name: 'ExchangeRate-API',
+        load: async () => {
+          const d = await fetchJsonWithTimeout('https://open.er-api.com/v6/latest/USD');
+          return d && d.rates && Number(d.rates.IDR);
+        }
       },
-      async () => {
-        const d = await fetchJsonWithTimeout('https://api.frankfurter.app/latest?from=USD&to=IDR');
-        return d && d.rates && Number(d.rates.IDR);
+      {
+        name: 'Frankfurter',
+        load: async () => {
+          const d = await fetchJsonWithTimeout('https://api.frankfurter.app/latest?from=USD&to=IDR');
+          return d && d.rates && Number(d.rates.IDR);
+        }
       },
-      async () => {
-        const d = await fetchJsonWithTimeout('https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/usd.json');
-        return d && d.usd && Number(d.usd.idr);
+      {
+        name: 'Currency API',
+        load: async () => {
+          const d = await fetchJsonWithTimeout('https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/usd.json');
+          return d && d.usd && Number(d.usd.idr);
+        }
       }
-    ];
+    );
 
     let fetchedRate = null;
-    for (const loadProvider of providers) {
+    let fetchedSource = null;
+    for (const provider of providers) {
       try {
-        const rate = await loadProvider();
+        const rate = await provider.load();
         if (rate && isFinite(rate) && rate > 1000) {
           fetchedRate = rate;
+          fetchedSource = provider.name;
           break;
         }
       } catch (err) {
@@ -137,13 +180,14 @@
 
     state.fx.loading = false;
     if (fetchedRate) {
-      saveFxCache(fetchedRate);
-      if (force) showToast(`Kurs USD/IDR diperbarui: ${formatRp(fetchedRate)}`);
+      saveFxCache(fetchedRate, fetchedSource);
+      if (force) showToast(`Kurs USD/IDR (${fetchedSource}): ${formatRp(fetchedRate)}`);
     } else if (force) {
-      showToast(state.fx.rate ? 'Offline — menampilkan kurs terakhir' : 'Gagal memuat kurs (offline)');
+      showToast(state.fx.rate ? 'Offline — menampilkan kurs terakhir' : 'Gagal memuat kurs');
     }
 
     if (state.activeTab === 'overview') renderOverview();
+    if (state.activeTab === 'data') renderDataTab();
   }
 
   // ==========================================================================
@@ -1230,6 +1274,20 @@
               <li><strong>Android (Chrome):</strong> Ketuk ikon menu ⋮ di pojok kanan atas &rarr; pilih <em>Tambahkan ke layar utama / Install app</em>.</li>
               <li><strong>iPhone (Safari):</strong> Ketuk tombol <em>Share</em> (ikon kotak panah atas) &rarr; pilih <em>Add to Home Screen</em>.</li>
             </ol>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="section-head">
+            <h2 class="section-title">Sumber Kurs USD / IDR</h2>
+            <span class="status-badge-offline">${escapeHtml(state.fx.source || 'Google Finance')}</span>
+          </div>
+          <div class="setting-row">
+            <div class="setting-info">
+              <h4 class="tabular">1 USD = ${state.fx.rate ? escapeHtml(formatRp(state.fx.rate)) : 'Memuat...'}</h4>
+              <p>Otomatis diperbarui tiap 5 menit dari Google Finance (cadangan otomatis jika offline).</p>
+            </div>
+            <button class="btn-secondary" data-action="refresh-fx">Perbarui</button>
           </div>
         </section>
 
