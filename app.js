@@ -18,12 +18,17 @@
   }
 
   function createSeedData() {
+    const now = new Date();
+    const curYear = now.getFullYear();
+    const curMonth = now.getMonth() + 1;
+    const label = `${MONTH_NAMES[curMonth - 1]} ${curYear}`;
+    const id = `${curYear}-${String(curMonth).padStart(2, '0')}_init`;
     return [
       {
-        id: 'sample-1',
-        label: 'JANUARI 2026',
-        year: 2026,
-        month: 1,
+        id,
+        label,
+        year: curYear,
+        month: curMonth,
         income: [
           { id: 's1_inc_1', name: 'Gaji Bulanan', amount: 5000000, note: 'Data contoh — edit atau import JSON Anda' },
           { id: 's1_inc_2', name: 'Bonus', amount: 500000, note: '' },
@@ -31,16 +36,13 @@
         ],
         allocations: [
           { id: 's1_al_1', name: 'Tempat Tinggal', amount: 1000000, type: 'expense', note: '' },
-          { id: 's1_al_2', name: 'Biaya Hidup', amount: 2000000, type: 'expense', note: '' },
-          { id: 's1_al_3', name: 'Hobby / Lifestyle', amount: 500000, type: 'expense', note: '' },
-          { id: 's1_al_4', name: 'Dana Darurat Rupiah', amount: 500000, type: 'emergency', note: '' },
-          { id: 's1_al_5', name: 'Dana Darurat Dollar', amount: 250000, type: 'emergency', note: '' },
-          { id: 's1_al_6', name: 'Untuk Keluarga', amount: 500000, type: 'expense', note: '' },
-          { id: 's1_al_7', name: 'Invest Saham lokal', amount: 500000, type: 'investment', note: '' },
-          { id: 's1_al_8', name: 'Invest ETF', amount: 250000, type: 'investment', note: '' },
-          { id: 's1_al_9', name: 'Invest Emas', amount: 0, type: 'investment', note: '' },
-          { id: 's1_al_10', name: 'Lain-lain', amount: 0, type: 'expense', note: '' }
-        ]
+          { id: 's1_al_2', name: 'Hobby / Lifestyle', amount: 500000, type: 'expense', note: '' },
+          { id: 's1_al_3', name: 'Dana Darurat Rupiah', amount: 500000, type: 'emergency', note: '' },
+          { id: 's1_al_4', name: 'Dana Darurat Dollar', amount: 250000, type: 'emergency', note: '' },
+          { id: 's1_al_5', name: 'Invest ETF', amount: 500000, type: 'investment', note: '' },
+          { id: 's1_al_6', name: 'Invest Saham lokal', amount: 1500000, type: 'investment', note: '' }
+        ],
+        dailyExpenses: []
       }
     ];
   }
@@ -201,7 +203,8 @@
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed.months) && parsed.months.length > 0) {
           state.months = parsed.months;
-          state.selectedMonthId = parsed.selectedMonthId || state.months[state.months.length - 1].id;
+          const curMonth = findCurrentCalendarMonth();
+          state.selectedMonthId = (curMonth && curMonth.id) || parsed.selectedMonthId || state.months[state.months.length - 1].id;
           return;
         }
       }
@@ -340,6 +343,32 @@
     return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
   }
 
+  function findCurrentCalendarMonth() {
+    if (!state.months.length) return null;
+    const now = new Date();
+    const curY = now.getFullYear();
+    const curM = now.getMonth() + 1;
+
+    const exact = state.months.find((m) => {
+      const r = resolveMonthYear(m);
+      return r.year === curY && r.month === curM;
+    });
+    if (exact) return exact;
+
+    const curKey = curY * 12 + curM;
+    let best = state.months[state.months.length - 1];
+    let bestDiff = Infinity;
+    state.months.forEach((m) => {
+      const r = resolveMonthYear(m);
+      const diff = Math.abs((r.year * 12 + r.month) - curKey);
+      if (diff <= bestDiff) {
+        bestDiff = diff;
+        best = m;
+      }
+    });
+    return best;
+  }
+
   function isInvestmentType(type) {
     return type === 'investment' || type === 'emergency';
   }
@@ -356,6 +385,7 @@
     const netCash = totalIncome - totalAllocation - totalDailyExpenses;
     const activeAllocCount = month.allocations.filter((it) => (Number(it.amount) || 0) > 0).length;
     const investRate = totalIncome > 0 ? totalInvested / totalIncome : 0;
+    const netCashRate = totalIncome > 0 ? netCash / totalIncome : 0;
     return {
       totalIncome,
       totalAllocation,
@@ -365,7 +395,8 @@
       totalExpenses,
       netCash,
       activeAllocCount,
-      investRate
+      investRate,
+      netCashRate
     };
   }
 
@@ -373,23 +404,31 @@
     const byInstrument = new Map();
     const monthlySeries = [];
     let cumulative = 0;
+    let totalInvestedAll = 0;
+    let totalNetCashAll = 0;
     let totalIncomeAll = 0;
     let totalExpenseAll = 0;
 
     state.months.forEach((m) => {
       const met = computeMonthMetrics(m);
-      cumulative += met.totalInvested;
+      const monthlySaved = met.totalInvested + met.netCash;
+      totalInvestedAll += met.totalInvested;
+      totalNetCashAll += met.netCash;
+      cumulative += monthlySaved;
       totalIncomeAll += met.totalIncome;
       totalExpenseAll += met.totalExpenses;
       monthlySeries.push({
         id: m.id,
         label: m.label,
         shortLabel: m.label.split(' ')[0].slice(0, 3) + ' ' + (m.label.split(' ')[1] || ''),
-        deposit: met.totalInvested,
+        deposit: monthlySaved,
+        investedOnly: met.totalInvested,
+        netCash: met.netCash,
         cumulative,
         income: met.totalIncome,
         expenses: met.totalExpenses,
-        investRate: met.investRate
+        investRate: met.investRate,
+        saveRate: met.totalIncome > 0 ? monthlySaved / met.totalIncome : 0
       });
 
       m.allocations.forEach((item) => {
@@ -409,20 +448,35 @@
     const instruments = Array.from(byInstrument.values())
       .filter((inst) => inst.amount > 0);
 
-    // Keep familiar order: Dana Darurat first, then Investasi
+    // Keep familiar order: Dana Darurat first, then Investasi, then Sisa Kas
     instruments.sort((a, b) => {
       if (a.type !== b.type) return a.type === 'emergency' ? -1 : 1;
       return 0;
     });
 
-    const avgInvestRate = totalIncomeAll > 0 ? cumulative / totalIncomeAll : 0;
+    if (state.months.length > 0) {
+      instruments.push({
+        name: 'Sisa Kas',
+        type: 'cash',
+        amount: totalNetCashAll,
+        color: totalNetCashAll < 0 ? '#DC2626' : '#059669',
+        isCash: true,
+        isDeficit: totalNetCashAll < 0
+      });
+    }
+
+    const avgInvestRate = totalIncomeAll > 0 ? totalInvestedAll / totalIncomeAll : 0;
+    const avgSaveRate = totalIncomeAll > 0 ? cumulative / totalIncomeAll : 0;
     return {
       totalPortfolio: cumulative,
+      totalInvestedAll,
+      totalNetCashAll,
       instruments,
       monthlySeries,
       totalIncomeAll,
       totalExpenseAll,
-      avgInvestRate
+      avgInvestRate,
+      avgSaveRate
     };
   }
 
@@ -632,7 +686,7 @@
     const plotW = W - padL - padR;
     const plotH = H - padT - padB;
 
-    const maxVal = Math.max(1000000, ...series.map((s) => Math.max(s.income, s.expenses, s.deposit)));
+    const maxVal = Math.max(1000000, ...series.map((s) => Math.max(s.income, s.expenses, s.investedOnly)));
     const step = Math.ceil((maxVal / 3) / 1000000) * 1000000;
     const yMax = step * 3;
     const ticks = [0, step, step * 2, yMax];
@@ -660,7 +714,7 @@
           const bars = [
             { val: s.income, color: '#94A3B8' },
             { val: s.expenses, color: '#475569' },
-            { val: s.deposit, color: '#2563EB' }
+            { val: s.investedOnly, color: '#2563EB' }
           ];
           return `
             ${bars.map((b, bi) => {
@@ -757,7 +811,7 @@
           <div class="hero-meta-row">
             <div class="hero-meta-item">
               <span class="hero-meta-label">Setoran Bulan Terakhir</span>
-              <span class="hero-meta-value tabular">${lastSeries ? '+' + escapeHtml(formatRp(lastSeries.deposit)) : 'Rp 0'}</span>
+              <span class="hero-meta-value tabular">${lastSeries ? (lastSeries.deposit >= 0 ? '+' : '') + escapeHtml(formatRp(lastSeries.deposit)) : 'Rp 0'}</span>
             </div>
             <div class="hero-meta-item">
               <span class="hero-meta-label">Rata-rata Porsi Investasi</span>
@@ -787,8 +841,11 @@
             <div class="instrument-grid">
               ${summary.instruments.map((inst) => {
                 const ratio = summary.totalPortfolio > 0 ? inst.amount / summary.totalPortfolio : 0;
+                const cardClass = inst.isCash
+                  ? (inst.isDeficit ? 'instrument-card is-cash is-deficit' : 'instrument-card is-cash')
+                  : 'instrument-card';
                 return `
-                  <div class="instrument-card">
+                  <div class="${cardClass}">
                     <div class="instrument-top">
                       <span class="instrument-name">${escapeHtml(inst.name)}</span>
                       <span class="instrument-dot" style="background:${inst.color}"></span>
@@ -945,10 +1002,10 @@
     const met = computeMonthMetrics(month);
     const selSlice = state.selectedSlices[month.id] || null;
     const netClass = met.netCash > 0 ? 'surplus' : (met.netCash < 0 ? 'deficit' : '');
-    const netBadge = met.netCash < 0 ? 'Defisit' : (met.netCash === 0 ? 'Seimbang' : 'Surplus');
-    const netUsedNote = met.totalDailyExpenses > 0
-      ? `Terpakai ${formatRpCompact(met.totalDailyExpenses)}`
-      : '';
+    const netStatus = met.netCash < 0 ? 'Defisit' : (met.netCash === 0 ? 'Seimbang' : 'Surplus');
+    const netSub = met.totalDailyExpenses > 0
+      ? `${netStatus} • Terpakai ${formatRpCompact(met.totalDailyExpenses)}`
+      : netStatus;
 
     return `
       <div class="month-column-wrap">
@@ -999,10 +1056,10 @@
             <div class="kpi-box ${netClass}">
               <div class="kpi-top-row">
                 <span class="kpi-label">Sisa Kas</span>
-                <span class="kpi-pill ${netClass}">${escapeHtml(netBadge)}</span>
+                <span class="kpi-pill ${netClass} tabular">${escapeHtml(formatPct(met.netCashRate))}</span>
               </div>
               <span class="kpi-val tabular" title="${escapeHtml(formatRp(met.netCash))}">${escapeHtml(formatRp(met.netCash))}</span>
-              ${netUsedNote ? `<span class="kpi-sub tabular">${escapeHtml(netUsedNote)}</span>` : ''}
+              <span class="kpi-sub tabular">${escapeHtml(netSub)}</span>
             </div>
           </div>
 
@@ -1086,7 +1143,7 @@
     `;
   }
 
-  function renderCashflow() {
+  function renderCashflow(opts = {}) {
     const root = document.getElementById('view-cashflow');
     if (!state.months.length) {
       root.innerHTML = `
@@ -1100,7 +1157,8 @@
     }
 
     if (!state.months.some((m) => m.id === state.selectedMonthId)) {
-      state.selectedMonthId = state.months[state.months.length - 1].id;
+      const curMonth = findCurrentCalendarMonth();
+      state.selectedMonthId = (curMonth && curMonth.id) || state.months[state.months.length - 1].id;
     }
 
     const isDesktopGrid = state.cashflowViewMode === 'grid' && window.innerWidth >= 900;
@@ -1142,15 +1200,27 @@
       const grid = root.querySelector('.cashflow-grid.multi-col');
       if (grid) {
         grid.style.scrollBehavior = 'auto';
-        if (prevScroll !== null) {
-          grid.scrollLeft = prevScroll;
+        const targetId = opts && opts.focusMonthId ? opts.focusMonthId : (prevScroll === null ? state.selectedMonthId : null);
+        if (targetId) {
+          const card = grid.querySelector(`[data-month-card="${CSS.escape(targetId)}"]`);
+          const col = card && card.closest('.month-column-wrap');
+          if (col) {
+            const left = col.getBoundingClientRect().left - grid.getBoundingClientRect().left + grid.scrollLeft;
+            grid.scrollLeft = left;
+          } else {
+            grid.scrollLeft = grid.scrollWidth;
+          }
         } else {
-          // First open: show the latest months
-          grid.scrollLeft = grid.scrollWidth;
+          grid.scrollLeft = prevScroll;
         }
         grid.style.scrollBehavior = '';
         updateCfScrollButtons(grid);
         grid.addEventListener('scroll', () => updateCfScrollButtons(grid), { passive: true });
+      }
+    } else {
+      const activePill = root.querySelector('.month-pill.active');
+      if (activePill && typeof activePill.scrollIntoView === 'function') {
+        activePill.scrollIntoView({ behavior: 'auto', inline: 'center', block: 'nearest' });
       }
     }
   }
@@ -1209,7 +1279,7 @@
       .sort((a, b) => b.amount - a.amount);
 
     const avgIncome = summary.totalIncomeAll / n;
-    const avgInvest = summary.totalPortfolio / n;
+    const avgInvest = summary.totalInvestedAll / n;
     const avgExpense = summary.totalExpenseAll / n;
 
     root.innerHTML = `
@@ -1258,13 +1328,13 @@
           </div>
           <div class="bar-list">
             ${summary.monthlySeries.map((s) => {
-              const pctNum = Math.min(100, Math.max(0, s.investRate * 100));
+              const pctNum = Math.min(100, Math.max(0, s.saveRate * 100));
               const fill = pctNum >= 20 ? '#2563EB' : '#60A5FA';
               return `
                 <div class="bar-item">
                   <div class="bar-item-top">
                     <span class="bar-item-name">${escapeHtml(s.label)}</span>
-                    <span class="bar-item-val tabular">${escapeHtml(formatRp(s.deposit))} • <strong>${escapeHtml(formatPct(s.investRate))}</strong></span>
+                    <span class="bar-item-val tabular">${escapeHtml(formatRp(s.deposit))} • <strong>${escapeHtml(formatPct(s.saveRate))}</strong></span>
                   </div>
                   <div class="progress-track">
                     <div class="progress-fill" style="width:${pctNum.toFixed(1)}%;background:${fill}"></div>
@@ -1392,7 +1462,7 @@
     }
   }
 
-  function renderAll() {
+  function renderAll(opts = {}) {
     renderHeaderMeta();
 
     // Update active tab visibility & nav buttons
@@ -1404,7 +1474,7 @@
     });
 
     if (state.activeTab === 'overview') renderOverview();
-    if (state.activeTab === 'cashflow') renderCashflow();
+    if (state.activeTab === 'cashflow') renderCashflow(opts);
     if (state.activeTab === 'analytics') renderAnalytics();
     if (state.activeTab === 'data') renderDataTab();
   }
@@ -1892,10 +1962,11 @@
       ];
       let allocations = [
         { id: uid(), name: 'Tempat Tinggal', amount: 0, type: 'expense', note: '' },
-        { id: uid(), name: 'Biaya Hidup', amount: 0, type: 'expense', note: '' },
+        { id: uid(), name: 'Hobby / Lifestyle', amount: 0, type: 'expense', note: '' },
         { id: uid(), name: 'Dana Darurat Rupiah', amount: 0, type: 'emergency', note: '' },
-        { id: uid(), name: 'Invest Saham lokal', amount: 0, type: 'investment', note: '' },
-        { id: uid(), name: 'Invest ETF', amount: 0, type: 'investment', note: '' }
+        { id: uid(), name: 'Dana Darurat Dollar', amount: 0, type: 'emergency', note: '' },
+        { id: uid(), name: 'Invest ETF', amount: 0, type: 'investment', note: '' },
+        { id: uid(), name: 'Invest Saham lokal', amount: 0, type: 'investment', note: '' }
       ];
 
       if (copyTpl && last) {
@@ -2206,7 +2277,8 @@
           throw new Error('Struktur JSON tidak sesuai');
         }
         state.months = parsed.months;
-        state.selectedMonthId = state.months[state.months.length - 1].id;
+        const curMonth = findCurrentCalendarMonth();
+        state.selectedMonthId = (curMonth && curMonth.id) || state.months[state.months.length - 1].id;
         saveState();
         renderAll();
         showToast(`Berhasil import ${state.months.length} bulan`);
@@ -2226,8 +2298,17 @@
       // Tab navigation
       const tabBtn = e.target.closest('[data-tab]');
       if (tabBtn) {
-        state.activeTab = tabBtn.dataset.tab;
-        renderAll();
+        const nextTab = tabBtn.dataset.tab;
+        state.activeTab = nextTab;
+        let renderOpts = {};
+        if (nextTab === 'cashflow') {
+          const curMonth = findCurrentCalendarMonth();
+          if (curMonth) {
+            state.selectedMonthId = curMonth.id;
+            renderOpts = { focusMonthId: curMonth.id };
+          }
+        }
+        renderAll(renderOpts);
         window.scrollTo({ top: 0, behavior: 'smooth' });
         return;
       }
@@ -2262,13 +2343,15 @@
       } else if (action === 'open-add-month') {
         openAddMonthModal();
       } else if (action === 'go-cashflow') {
+        const curMonth = findCurrentCalendarMonth();
+        if (curMonth) state.selectedMonthId = curMonth.id;
         state.activeTab = 'cashflow';
-        renderAll();
+        renderAll({ focusMonthId: curMonth ? curMonth.id : null });
         window.scrollTo({ top: 0, behavior: 'smooth' });
       } else if (action === 'open-month') {
         state.selectedMonthId = actionEl.dataset.monthId;
         state.activeTab = 'cashflow';
-        renderAll();
+        renderAll({ focusMonthId: actionEl.dataset.monthId });
         window.scrollTo({ top: 0, behavior: 'smooth' });
       } else if (action === 'select-month') {
         state.selectedMonthId = actionEl.dataset.monthId;

@@ -595,6 +595,50 @@ button, input, select {
   flex-shrink: 0;
 }
 
+.instrument-card.is-cash {
+  background: var(--success-bg);
+  border-color: #A7F3D0;
+}
+
+.instrument-card.is-cash:hover {
+  border-color: #34D399;
+  background: #F0FDF4;
+}
+
+.instrument-card.is-cash .instrument-name {
+  color: #047857;
+  font-weight: 700;
+}
+
+.instrument-card.is-cash .instrument-val {
+  color: var(--success);
+}
+
+.instrument-card.is-cash .pct-chip {
+  background: rgba(5, 150, 105, 0.14);
+  color: var(--success);
+}
+
+.instrument-card.is-cash.is-deficit {
+  background: var(--danger-bg);
+  border-color: #FECACA;
+}
+
+.instrument-card.is-cash.is-deficit:hover {
+  border-color: #F87171;
+  background: #FEF2F2;
+}
+
+.instrument-card.is-cash.is-deficit .instrument-name,
+.instrument-card.is-cash.is-deficit .instrument-val {
+  color: var(--danger);
+}
+
+.instrument-card.is-cash.is-deficit .pct-chip {
+  background: rgba(220, 38, 38, 0.14);
+  color: var(--danger);
+}
+
 /* Growth Chart Card */
 .chart-header {
   display: flex;
@@ -1048,7 +1092,7 @@ button, input, select {
   padding: 10px 11px;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 5px;
   min-width: 0;
 }
@@ -2260,7 +2304,7 @@ button, input, select {
     grid-column: auto;
     flex-direction: column;
     align-items: stretch;
-    justify-content: space-between;
+    justify-content: flex-start;
     gap: 5px;
     padding: 10px 11px;
   }
