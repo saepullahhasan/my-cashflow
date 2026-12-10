@@ -551,9 +551,39 @@
     }
   }
 
+  const MONTH_SHORT_NAMES = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
+    'Jul', 'Ags', 'Sep', 'Okt', 'Nov', 'Des'
+  ];
+
+  function computeCurrentMonthDailyExpenses() {
+    const now = new Date();
+    const curYear = now.getFullYear();
+    const curMonth = now.getMonth() + 1;
+    const curPrefix = `${curYear}-${String(curMonth).padStart(2, '0')}-`;
+    const monthLabelShort = MONTH_SHORT_NAMES[curMonth - 1] || '';
+
+    let total = 0;
+    let count = 0;
+    state.months.forEach((m) => {
+      const list = Array.isArray(m.dailyExpenses) ? m.dailyExpenses : [];
+      list.forEach((d) => {
+        const matchesDate = typeof d.date === 'string' && d.date.startsWith(curPrefix);
+        const fallbackMatch = !d.date && Number(m.year) === curYear && Number(m.month) === curMonth;
+        if (matchesDate || fallbackMatch) {
+          total += Number(d.amount) || 0;
+          count += 1;
+        }
+      });
+    });
+
+    return { total, count, curYear, curMonth, monthLabelShort };
+  }
+
   function renderOverview() {
     const root = document.getElementById('view-overview');
     const summary = computePortfolioSummary();
+    const currentDaily = computeCurrentMonthDailyExpenses();
     const series = summary.monthlySeries;
     if (state.selectedChartIdx == null || state.selectedChartIdx >= series.length) {
       state.selectedChartIdx = Math.max(0, series.length - 1);
@@ -585,6 +615,10 @@
             <div class="hero-meta-item">
               <span class="hero-meta-label">Total Income Tercatat</span>
               <span class="hero-meta-value tabular">${escapeHtml(formatRp(summary.totalIncomeAll))}</span>
+            </div>
+            <div class="hero-meta-item">
+              <span class="hero-meta-label">Pengeluaran Harian (${escapeHtml(currentDaily.monthLabelShort)})</span>
+              <span class="hero-meta-value tabular">${escapeHtml(formatRp(currentDaily.total))}</span>
             </div>
           </div>
         </section>
