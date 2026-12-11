@@ -863,6 +863,13 @@ button, input, select {
   overflow: hidden;
 }
 
+.chart-wrap.is-scrubbable {
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: ew-resize;
+}
+
 .chart-svg {
   width: 100%;
   height: auto;

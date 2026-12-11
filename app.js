@@ -764,7 +764,9 @@
     const sel = points[selectedIdx] || null;
 
     return `
-      <svg class="chart-svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Grafik Perkembangan Total Dana Investasi dan Tabungan">
+      <svg class="chart-svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"
+        data-scrub-vbw="${W}" data-scrub-left="${padL}" data-scrub-width="${plotW}" data-scrub-count="${n}" data-scrub-mode="slot"
+        role="img" aria-label="Grafik Perkembangan Total Dana Investasi dan Tabungan">
         <defs>
           <linearGradient id="areaEmeraldGrad" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stop-color="#10B981" stop-opacity="0.20"/>
@@ -985,7 +987,9 @@
     const hitW = years > 0 ? innerW / years : plotW;
 
     return `
-      <svg class="chart-svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Grafik Simulasi Pertumbuhan Aset Compounding">
+      <svg class="chart-svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"
+        data-scrub-vbw="${W}" data-scrub-left="${(padL + sideInset).toFixed(2)}" data-scrub-width="${innerW.toFixed(2)}" data-scrub-count="${pts.length}" data-scrub-mode="edge"
+        role="img" aria-label="Grafik Simulasi Pertumbuhan Aset Compounding">
         <defs>
           <linearGradient id="simEmeraldGrad" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stop-color="#10B981" stop-opacity="0.20"/>
@@ -1239,6 +1243,124 @@
       } catch (err) {}
     }
     return num;
+  }
+
+  function renderGrowthReadoutHtml(pt) {
+    if (!pt) return '';
+    return `
+      <div class="chart-readout-left">
+        <span class="chart-readout-dot is-emerald"></span>
+        <span class="chart-readout-month">${escapeHtml(chartAxisLabel(pt, true))}</span>
+      </div>
+      <div class="chart-readout-metrics tabular">
+        <span class="chart-metric-item"><span class="chart-metric-lbl">Akumulasi</span><strong class="is-emerald">${escapeHtml(formatRp(pt.cumulative))}</strong></span>
+        <span class="chart-metric-sep" aria-hidden="true"></span>
+        <span class="chart-metric-item"><span class="chart-metric-lbl">Setoran</span><strong class="is-emerald-deep">${escapeHtml(formatRp(pt.deposit))}</strong></span>
+      </div>
+    `;
+  }
+
+  function updateGrowthChartDOM(summary) {
+    const series = (summary && summary.monthlySeries) || [];
+    if (!series.length) return;
+    const idx = Math.max(0, Math.min(series.length - 1, Number(state.selectedChartIdx) || 0));
+    state.selectedChartIdx = idx;
+    const elReadout = document.getElementById('growth-chart-readout');
+    const elWrap = document.getElementById('growth-chart-wrap');
+    if (elReadout) elReadout.innerHTML = renderGrowthReadoutHtml(series[idx]);
+    if (elWrap) elWrap.innerHTML = renderGrowthChartSVG(series, idx);
+  }
+
+  function updateSimChartOnlyDOM(summary) {
+    const simParams = getEffectiveSimParams(summary);
+    const proj = computeCompoundingProjection(simParams);
+    const activeYr = (state.sim.selectedYear != null && state.sim.selectedYear >= 0 && state.sim.selectedYear <= simParams.years)
+      ? state.sim.selectedYear
+      : simParams.years;
+    const activePt = proj.points[activeYr] || proj.points[proj.points.length - 1];
+    const elReadout = document.getElementById('sim-chart-readout');
+    const elWrap = document.getElementById('sim-chart-wrap');
+    if (elReadout) elReadout.innerHTML = renderSimReadoutHtml(activePt);
+    if (elWrap) elWrap.innerHTML = renderCompoundingChartSVG(proj, activeYr);
+  }
+
+  // Smooth horizontal touch/mouse scrubbing across SVG charts (like a volume/stock slider)
+  function bindChartScrub(wrapEl, onSelectIdx) {
+    if (!wrapEl) return;
+
+    const pickIdx = (clientX) => {
+      const svg = wrapEl.querySelector('svg.chart-svg');
+      if (!svg) return null;
+      const rect = svg.getBoundingClientRect();
+      if (!rect.width) return null;
+      const vbW = Number(svg.dataset.scrubVbw) || rect.width;
+      const left = Number(svg.dataset.scrubLeft) || 0;
+      const width = Number(svg.dataset.scrubWidth) || vbW;
+      const count = Number(svg.dataset.scrubCount) || 0;
+      const mode = svg.dataset.scrubMode || 'slot';
+      if (count <= 0) return null;
+      if (count === 1) return 0;
+
+      const svgX = ((clientX - rect.left) / rect.width) * vbW;
+      const ratio = Math.max(0, Math.min(1, (svgX - left) / Math.max(1, width)));
+      if (mode === 'edge') {
+        return Math.max(0, Math.min(count - 1, Math.round(ratio * (count - 1))));
+      }
+      return Math.max(0, Math.min(count - 1, Math.floor(ratio * count)));
+    };
+
+    // Mobile touch scrub (horizontal drag scrubs chart; vertical drag scrolls page normally)
+    let touchStartX = 0;
+    let touchStartY = 0;
+    let touchLock = null; // 'x' | 'y' | null
+
+    wrapEl.addEventListener('touchstart', (e) => {
+      if (!e.touches || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      touchStartX = t.clientX;
+      touchStartY = t.clientY;
+      touchLock = null;
+    }, { passive: true });
+
+    wrapEl.addEventListener('touchmove', (e) => {
+      if (!e.touches || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      const dx = Math.abs(t.clientX - touchStartX);
+      const dy = Math.abs(t.clientY - touchStartY);
+      if (!touchLock && (dx > 4 || dy > 4)) {
+        touchLock = dx >= dy * 0.85 ? 'x' : 'y';
+      }
+      if (touchLock === 'x') {
+        e.preventDefault();
+        const idx = pickIdx(t.clientX);
+        if (idx !== null) onSelectIdx(idx);
+      }
+    }, { passive: false });
+
+    wrapEl.addEventListener('touchend', () => {
+      touchLock = null;
+    }, { passive: true });
+
+    wrapEl.addEventListener('touchcancel', () => {
+      touchLock = null;
+    }, { passive: true });
+
+    // Desktop mouse drag scrub
+    wrapEl.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return;
+      const idx = pickIdx(e.clientX);
+      if (idx !== null) onSelectIdx(idx);
+      const onMove = (ev) => {
+        const nextIdx = pickIdx(ev.clientX);
+        if (nextIdx !== null) onSelectIdx(nextIdx);
+      };
+      const onUp = () => {
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', onUp);
+      };
+      window.addEventListener('mousemove', onMove);
+      window.addEventListener('mouseup', onUp);
+    });
   }
 
   function renderSimReadoutHtml(pt) {
@@ -1604,20 +1726,12 @@
           </div>
 
           ${activePoint ? `
-            <div class="chart-readout is-emerald">
-              <div class="chart-readout-left">
-                <span class="chart-readout-dot is-emerald"></span>
-                <span class="chart-readout-month">${escapeHtml(chartAxisLabel(activePoint, true))}</span>
-              </div>
-              <div class="chart-readout-metrics tabular">
-                <span class="chart-metric-item"><span class="chart-metric-lbl">Akumulasi</span><strong class="is-emerald">${escapeHtml(formatRp(activePoint.cumulative))}</strong></span>
-                <span class="chart-metric-sep" aria-hidden="true"></span>
-                <span class="chart-metric-item"><span class="chart-metric-lbl">Setoran</span><strong class="is-emerald-deep">${escapeHtml(formatRp(activePoint.deposit))}</strong></span>
-              </div>
+            <div id="growth-chart-readout" class="chart-readout is-emerald">
+              ${renderGrowthReadoutHtml(activePoint)}
             </div>
           ` : ''}
 
-          <div class="chart-wrap">
+          <div id="growth-chart-wrap" class="chart-wrap is-scrubbable">
             ${renderGrowthChartSVG(series, state.selectedChartIdx)}
           </div>
         </section>
@@ -1714,7 +1828,7 @@
             ${renderSimReadoutHtml(activeSimPt)}
           </div>
 
-          <div id="sim-chart-wrap" class="chart-wrap">
+          <div id="sim-chart-wrap" class="chart-wrap is-scrubbable">
             ${renderCompoundingChartSVG(simProj, activeSimYear)}
           </div>
         </section>
@@ -1722,6 +1836,19 @@
     `;
 
     bindSimulationControls(summary);
+
+    bindChartScrub(document.getElementById('growth-chart-wrap'), (idx) => {
+      if (idx === state.selectedChartIdx) return;
+      state.selectedChartIdx = idx;
+      updateGrowthChartDOM(summary);
+    });
+
+    bindChartScrub(document.getElementById('sim-chart-wrap'), (yr) => {
+      const curActive = state.sim.selectedYear != null ? state.sim.selectedYear : state.sim.years;
+      if (yr === curActive) return;
+      state.sim.selectedYear = yr === state.sim.years ? null : yr;
+      updateSimChartOnlyDOM(summary);
+    });
   }
 
   function renderDailyExpensesCard(month, met) {
@@ -3167,7 +3294,7 @@
       const chartHit = e.target.closest('[data-chart-idx]');
       if (chartHit) {
         state.selectedChartIdx = Number(chartHit.dataset.chartIdx);
-        renderOverview();
+        updateGrowthChartDOM(computePortfolioSummary());
         return;
       }
 
