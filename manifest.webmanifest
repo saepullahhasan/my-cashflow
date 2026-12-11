@@ -1,13 +1,13 @@
 {
-  "name": "My Cashflow — Arus Kas Bulanan & Alokasi Dana",
+  "name": "My Cashflow",
   "short_name": "My Cashflow",
   "description": "Aplikasi pencatat keuangan bulanan, alokasi dana, dan pemantau investasi offline.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#FFFFFF",
-  "theme_color": "#FFFFFF",
+  "background_color": "#F8FAFC",
+  "theme_color": "#F8FAFC",
   "lang": "id-ID",
   "categories": ["finance", "productivity"],
   "icons": [

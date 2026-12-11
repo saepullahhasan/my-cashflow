@@ -3017,7 +3017,7 @@ button, input, select {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  background: #FFFFFF;
+  background: #F8FAFC;
   overflow: hidden;
   padding: env(safe-area-inset-top, 24px) 24px env(safe-area-inset-bottom, 24px);
   opacity: 1;
