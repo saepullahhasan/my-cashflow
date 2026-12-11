@@ -3528,6 +3528,21 @@
     }
   }
 
+  function dismissSplashScreen() {
+    const splash = document.getElementById('splash-screen');
+    if (!splash) return;
+    const fill = document.getElementById('splash-progress-fill');
+    requestAnimationFrame(() => {
+      if (fill) fill.classList.add('is-done');
+    });
+    setTimeout(() => {
+      splash.classList.add('is-hidden');
+      setTimeout(() => {
+        if (splash.parentNode) splash.parentNode.removeChild(splash);
+      }, 380);
+    }, 360);
+  }
+
   function init() {
     loadState();
     loadFxCache();
@@ -3535,6 +3550,7 @@
     renderAll();
     fetchUsdToIdr(false);
     registerSW();
+    dismissSplashScreen();
   }
 
   if (document.readyState === 'loading') {
