@@ -41,11 +41,12 @@
         ],
         allocations: [
           { id: 's1_al_1', name: 'Tempat Tinggal', amount: 1000000, type: 'expense', note: '' },
-          { id: 's1_al_2', name: 'Hobby / Lifestyle', amount: 500000, type: 'expense', note: '' },
+          { id: 's1_al_2', name: 'Lifestyle & Hobi', amount: 500000, type: 'expense', note: '' },
           { id: 's1_al_3', name: 'Dana Darurat', amount: 500000, type: 'emergency', note: '' },
           { id: 's1_al_4', name: 'USD Cash', amount: 250000, type: 'emergency', note: '' },
-          { id: 's1_al_5', name: 'Invest ETF', amount: 500000, type: 'investment', note: '' },
-          { id: 's1_al_6', name: 'Invest Saham lokal', amount: 1500000, type: 'investment', note: '' }
+          { id: 's1_al_5', name: 'US ETF', amount: 500000, type: 'investment', note: '' },
+          { id: 's1_al_6', name: 'Saham ID', amount: 1500000, type: 'investment', note: '' },
+          { id: 's1_al_7', name: 'BTC', amount: 200000, type: 'investment', note: '' }
         ],
         dailyExpenses: []
       }
@@ -209,11 +210,15 @@
   // ==========================================================================
 
   const LEGACY_SEED_NOTE_RE = /^data\s+contoh\s*[—–-]+\s*edit\s+atau\s+import\s+json\s+anda\.?$/i;
+  const BTC_MIGRATION_KEY = 'my_cashflow_migration_btc_v1';
 
   function normalizeLegacyLabel(name) {
     const raw = String(name == null ? '' : name).trim();
     if (/^dana\s+darurat\s+rupiah$/i.test(raw)) return 'Dana Darurat';
     if (/^dana\s+darurat\s+doll?ar$/i.test(raw)) return 'USD Cash';
+    if (/^hobby\s*\/\s*lifestyle$/i.test(raw)) return 'Lifestyle & Hobi';
+    if (/^invest\s+saham\s+lokal$/i.test(raw)) return 'Saham ID';
+    if (/^invest\s+etf$/i.test(raw)) return 'US ETF';
     return raw;
   }
 
@@ -245,6 +250,39 @@
     return changed;
   }
 
+  function ensureDefaultBtcAllocation(months) {
+    try {
+      if (localStorage.getItem(BTC_MIGRATION_KEY) === '1') return false;
+    } catch (err) {
+      // ignore storage read errors
+    }
+    if (!Array.isArray(months) || months.length === 0) return false;
+    const targetMonth = findCurrentCalendarMonth() || months[months.length - 1];
+    let changed = false;
+    if (targetMonth) {
+      if (!Array.isArray(targetMonth.allocations)) targetMonth.allocations = [];
+      const hasBtc = targetMonth.allocations.some(
+        (item) => item && /^btc$/i.test(String(item.name || '').trim())
+      );
+      if (!hasBtc) {
+        targetMonth.allocations.push({
+          id: uid(),
+          name: 'BTC',
+          amount: 200000,
+          type: 'investment',
+          note: ''
+        });
+        changed = true;
+      }
+    }
+    try {
+      localStorage.setItem(BTC_MIGRATION_KEY, '1');
+    } catch (err) {
+      // ignore storage write errors
+    }
+    return changed;
+  }
+
   function loadState() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -252,7 +290,9 @@
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed.months) && parsed.months.length > 0) {
           state.months = parsed.months;
-          if (cleanLegacySeedNotes(state.months)) {
+          const labelsChanged = cleanLegacySeedNotes(state.months);
+          const btcAdded = ensureDefaultBtcAllocation(state.months);
+          if (labelsChanged || btcAdded) {
             saveState();
           }
           const curMonth = findCurrentCalendarMonth();
@@ -265,6 +305,11 @@
     }
     state.months = createSeedData();
     state.selectedMonthId = state.months[state.months.length - 1].id;
+    try {
+      localStorage.setItem(BTC_MIGRATION_KEY, '1');
+    } catch (err) {
+      // ignore
+    }
     saveState();
   }
 
@@ -351,6 +396,7 @@
     if (item.type === 'investment') {
       if (name.includes('saham')) return '#1E3A8A';
       if (name.includes('etf')) return '#2563EB';
+      if (name.includes('btc') || name.includes('bitcoin')) return '#3B82F6';
       if (name.includes('emas')) return '#3B82F6';
       if (name.includes('rdpu') || name.includes('reksa')) return '#60A5FA';
       const invPalette = ['#1E3A8A', '#2563EB', '#3B82F6', '#60A5FA', '#1D4ED8'];
@@ -359,7 +405,7 @@
     // Expenses: refined fintech slate/gray hierarchy
     if (name.includes('tempat tinggal') || name.includes('kos') || name.includes('sewa')) return '#334155';
     if (name.includes('biaya hidup')) return '#475569';
-    if (name.includes('hobby') || name.includes('lifestyle')) return '#64748B';
+    if (name.includes('hobby') || name.includes('hobi') || name.includes('lifestyle')) return '#64748B';
     if (name.includes('keluarga')) return '#94A3B8';
     if (name.includes('lain')) return '#CBD5E1';
     const expPalette = ['#334155', '#475569', '#64748B', '#94A3B8', '#CBD5E1'];
@@ -2493,7 +2539,7 @@
         <div class="field">
           <label for="f-name">Nama Pos</label>
           <input id="f-name" class="input-control" type="text" required
-            placeholder="${isAlloc ? 'Contoh: Invest Saham lokal, Biaya Hidup' : 'Contoh: Gaji Bulanan, Bonus, Side'}"
+            placeholder="${isAlloc ? 'Contoh: Saham ID, US ETF, BTC, Biaya Hidup' : 'Contoh: Gaji Bulanan, Bonus, Side'}"
             value="${escapeHtml(existing ? existing.name : '')}" />
         </div>
 
@@ -2935,11 +2981,12 @@
       ];
       let allocations = [
         { id: uid(), name: 'Tempat Tinggal', amount: 0, type: 'expense', note: '' },
-        { id: uid(), name: 'Hobby / Lifestyle', amount: 0, type: 'expense', note: '' },
+        { id: uid(), name: 'Lifestyle & Hobi', amount: 0, type: 'expense', note: '' },
         { id: uid(), name: 'Dana Darurat', amount: 0, type: 'emergency', note: '' },
         { id: uid(), name: 'USD Cash', amount: 0, type: 'emergency', note: '' },
-        { id: uid(), name: 'Invest ETF', amount: 0, type: 'investment', note: '' },
-        { id: uid(), name: 'Invest Saham lokal', amount: 0, type: 'investment', note: '' }
+        { id: uid(), name: 'US ETF', amount: 0, type: 'investment', note: '' },
+        { id: uid(), name: 'Saham ID', amount: 0, type: 'investment', note: '' },
+        { id: uid(), name: 'BTC', amount: 200000, type: 'investment', note: '' }
       ];
 
       if (copyTpl && last) {
