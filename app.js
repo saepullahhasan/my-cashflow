@@ -1450,6 +1450,8 @@
     const curYear = now.getFullYear();
     const curMonth = now.getMonth() + 1;
     const curPrefix = `${curYear}-${String(curMonth).padStart(2, '0')}-`;
+    const rawMonthFull = MONTH_NAMES[curMonth - 1] || '';
+    const monthLabelFull = rawMonthFull ? rawMonthFull.charAt(0) + rawMonthFull.slice(1).toLowerCase() : '';
     const monthLabelShort = MONTH_SHORT_NAMES[curMonth - 1] || '';
 
     let total = 0;
@@ -1466,7 +1468,7 @@
       });
     });
 
-    return { total, count, curYear, curMonth, monthLabelShort };
+    return { total, count, curYear, curMonth, monthLabelShort, monthLabelFull };
   }
 
   function renderOverview() {
@@ -1534,11 +1536,8 @@
               <span class="hero-meta-value is-dark tabular">${escapeHtml(formatPct(summary.avgInvestRate))}</span>
             </div>
             <div class="hero-meta-item">
-              <span class="hero-meta-label">Pengeluaran Harian (${escapeHtml(currentDaily.monthLabelShort)})</span>
-              <span class="hero-meta-value is-coral ${dailyText.length >= 14 ? 'is-long' : ''} tabular">
-                <span>${escapeHtml(dailyText)}</span>
-                <span class="coral-dot" aria-hidden="true"></span>
-              </span>
+              <span class="hero-meta-label">Pengeluaran Harian (${escapeHtml(currentDaily.monthLabelFull)})</span>
+              <span class="hero-meta-value is-coral ${dailyText.length >= 14 ? 'is-long' : ''} tabular">${escapeHtml(dailyText)}</span>
             </div>
           </div>
         </section>
@@ -1915,7 +1914,7 @@
               </span>
               <div class="ledger-head-right">
                 <span class="ledger-col-hint">JUMLAH &amp; PORSI</span>
-                <button class="btn-ghost-blue" data-action="add-item" data-month-id="${escapeHtml(month.id)}" data-section="income">+ Tambah</button>
+                <button class="btn-add-pill is-green" data-action="add-item" data-month-id="${escapeHtml(month.id)}" data-section="income">+ Tambah</button>
               </div>
             </div>
             <div class="ledger-rows">
@@ -1950,7 +1949,7 @@
               </span>
               <div class="ledger-head-right">
                 <span class="ledger-col-hint">JUMLAH &amp; PORSI</span>
-                <button class="btn-ghost-blue" data-action="add-item" data-month-id="${escapeHtml(month.id)}" data-section="allocations">+ Tambah</button>
+                <button class="btn-add-pill is-blue" data-action="add-item" data-month-id="${escapeHtml(month.id)}" data-section="allocations">+ Tambah</button>
               </div>
             </div>
             <div class="ledger-rows">
