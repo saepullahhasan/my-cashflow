@@ -42,8 +42,8 @@
         allocations: [
           { id: 's1_al_1', name: 'Tempat Tinggal', amount: 1000000, type: 'expense', note: '' },
           { id: 's1_al_2', name: 'Hobby / Lifestyle', amount: 500000, type: 'expense', note: '' },
-          { id: 's1_al_3', name: 'Dana Darurat Rupiah', amount: 500000, type: 'emergency', note: '' },
-          { id: 's1_al_4', name: 'Dana Darurat Dollar', amount: 250000, type: 'emergency', note: '' },
+          { id: 's1_al_3', name: 'Dana Darurat', amount: 500000, type: 'emergency', note: '' },
+          { id: 's1_al_4', name: 'USD Cash', amount: 250000, type: 'emergency', note: '' },
           { id: 's1_al_5', name: 'Invest ETF', amount: 500000, type: 'investment', note: '' },
           { id: 's1_al_6', name: 'Invest Saham lokal', amount: 1500000, type: 'investment', note: '' }
         ],
@@ -67,6 +67,13 @@
       source: null,
       loading: false,
       customUrl: ''
+    },
+    sim: {
+      years: 10,
+      cagr: 10,
+      customInitial: null,
+      customMonthly: null,
+      selectedYear: null
     }
   };
 
@@ -203,14 +210,34 @@
 
   const LEGACY_SEED_NOTE_RE = /^data\s+contoh\s*[—–-]+\s*edit\s+atau\s+import\s+json\s+anda\.?$/i;
 
+  function normalizeLegacyLabel(name) {
+    const raw = String(name == null ? '' : name).trim();
+    if (/^dana\s+darurat\s+rupiah$/i.test(raw)) return 'Dana Darurat';
+    if (/^dana\s+darurat\s+doll?ar$/i.test(raw)) return 'USD Cash';
+    return raw;
+  }
+
+  function isUsdCashName(name) {
+    const raw = String(name == null ? '' : name).trim();
+    return /^usd\s*cash$/i.test(raw) || /^dana\s+darurat\s+doll?ar$/i.test(raw);
+  }
+
   function cleanLegacySeedNotes(months) {
     let changed = false;
     (months || []).forEach((m) => {
       ['income', 'incomes', 'allocations', 'dailyExpenses'].forEach((key) => {
         (Array.isArray(m[key]) ? m[key] : []).forEach((item) => {
-          if (item && typeof item.note === 'string' && LEGACY_SEED_NOTE_RE.test(item.note.trim())) {
+          if (!item) return;
+          if (typeof item.note === 'string' && LEGACY_SEED_NOTE_RE.test(item.note.trim())) {
             item.note = '';
             changed = true;
+          }
+          if (typeof item.name === 'string') {
+            const nextName = normalizeLegacyLabel(item.name);
+            if (nextName !== item.name) {
+              item.name = nextName;
+              changed = true;
+            }
           }
         });
       });
@@ -258,16 +285,33 @@
     return sign + 'Rp ' + Math.abs(val).toLocaleString('id-ID');
   }
 
+  function formatUsd(idrAmount, rate) {
+    if (!rate || !isFinite(rate) || rate <= 0) return null;
+    const usd = (Number(idrAmount) || 0) / rate;
+    const sign = usd < 0 ? '-' : '';
+    return sign + '$ ' + Math.abs(usd).toLocaleString('id-ID', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2
+    });
+  }
+
   function formatRpCompact(num) {
     const abs = Math.abs(num);
     const sign = num < 0 ? '-' : '';
-    if (abs >= 1000000000) return sign + 'Rp ' + (abs / 1000000000).toFixed(1).replace('.', ',') + ' M';
+    if (abs >= 1000000000000) {
+      const v = abs / 1000000000000;
+      return sign + 'Rp ' + (Number.isInteger(v) ? v : v.toFixed(1).replace('.', ',')) + ' T';
+    }
+    if (abs >= 1000000000) {
+      const v = abs / 1000000000;
+      return sign + 'Rp ' + (Number.isInteger(v) ? v : v.toFixed(1).replace('.', ',')) + ' M';
+    }
     if (abs >= 1000000) {
       const v = abs / 1000000;
       return sign + 'Rp ' + (Number.isInteger(v) ? v : v.toFixed(1).replace('.', ',')) + ' jt';
     }
     if (abs >= 1000) return sign + 'Rp ' + Math.round(abs / 1000) + ' rb';
-    return sign + 'Rp ' + abs;
+    return sign + 'Rp ' + Math.round(abs);
   }
 
   function formatPct(ratio) {
@@ -300,9 +344,9 @@
 
   function getCategoryColor(item, idx = 0) {
     const name = (item.name || '').toLowerCase();
-    if (item.type === 'emergency') {
-      if (name.includes('dollar') || name.includes('usd')) return '#38BDF8';
-      return '#0EA5E9';
+    if (item.type === 'emergency' || isUsdCashName(item.name)) {
+      if (isUsdCashName(item.name) || name.includes('dollar') || name.includes('dolar') || name.includes('usd')) return '#06B6D4';
+      return '#2563EB';
     }
     if (item.type === 'investment') {
       if (name.includes('saham')) return '#1E3A8A';
@@ -465,13 +509,14 @@
       });
 
       m.allocations.forEach((item) => {
-        if (!isInvestmentType(item.type)) return;
-        const key = item.name.trim();
+        if (!isInvestmentType(item.type) && !isUsdCashName(item.name)) return;
+        const key = normalizeLegacyLabel(item.name);
         const prev = byInstrument.get(key) || {
           name: key,
           type: item.type,
           amount: 0,
-          color: getCategoryColor(item)
+          color: getCategoryColor({ ...item, name: key }),
+          isUsdCash: isUsdCashName(key)
         };
         prev.amount += Number(item.amount) || 0;
         byInstrument.set(key, prev);
@@ -481,7 +526,7 @@
     const instruments = Array.from(byInstrument.values())
       .filter((inst) => inst.amount > 0);
 
-    // Keep familiar order: Dana Darurat first, then Investasi, then Sisa Kas
+    // Keep familiar order: Dana Darurat & USD Cash first, then Investasi, then Sisa Kas
     instruments.sort((a, b) => {
       if (a.type !== b.type) return a.type === 'emergency' ? -1 : 1;
       return 0;
@@ -492,7 +537,7 @@
         name: 'Sisa Kas',
         type: 'cash',
         amount: totalNetCashAll,
-        color: totalNetCashAll < 0 ? '#DC2626' : '#059669',
+        color: totalNetCashAll < 0 ? '#EF4444' : '#10B981',
         isCash: true,
         isDeficit: totalNetCashAll < 0
       });
@@ -621,19 +666,19 @@
   }
 
   // Fritsch-Carlson monotone cubic spline (smooth fintech curve, zero overshoot)
-  function buildMonotonePath(pts) {
+  function buildMonotonePath(pts, yKey = 'yCum') {
     const n = pts.length;
     if (!n) return '';
-    if (n === 1) return `M ${pts[0].x.toFixed(1)} ${pts[0].yCum.toFixed(1)}`;
+    if (n === 1) return `M ${pts[0].x.toFixed(1)} ${pts[0][yKey].toFixed(1)}`;
     if (n === 2) {
-      return `M ${pts[0].x.toFixed(1)} ${pts[0].yCum.toFixed(1)} L ${pts[1].x.toFixed(1)} ${pts[1].yCum.toFixed(1)}`;
+      return `M ${pts[0].x.toFixed(1)} ${pts[0][yKey].toFixed(1)} L ${pts[1].x.toFixed(1)} ${pts[1][yKey].toFixed(1)}`;
     }
     const dx = [];
     const dy = [];
     const m = [];
     for (let i = 0; i < n - 1; i++) {
       dx[i] = Math.max(1e-6, pts[i + 1].x - pts[i].x);
-      dy[i] = pts[i + 1].yCum - pts[i].yCum;
+      dy[i] = pts[i + 1][yKey] - pts[i][yKey];
       m[i] = dy[i] / dx[i];
     }
     const tangents = new Array(n);
@@ -661,16 +706,16 @@
         }
       }
     }
-    let d = `M ${pts[0].x.toFixed(1)} ${pts[0].yCum.toFixed(1)}`;
+    let d = `M ${pts[0].x.toFixed(1)} ${pts[0][yKey].toFixed(1)}`;
     for (let i = 0; i < n - 1; i++) {
       const p0 = pts[i];
       const p1 = pts[i + 1];
       const seg = dx[i] / 3;
       const cp1x = p0.x + seg;
-      const cp1y = p0.yCum + tangents[i] * seg;
+      const cp1y = p0[yKey] + tangents[i] * seg;
       const cp2x = p1.x - seg;
-      const cp2y = p1.yCum - tangents[i + 1] * seg;
-      d += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${p1.x.toFixed(1)} ${p1.yCum.toFixed(1)}`;
+      const cp2y = p1[yKey] - tangents[i + 1] * seg;
+      d += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${p1.x.toFixed(1)} ${p1[yKey].toFixed(1)}`;
     }
     return d;
   }
@@ -683,8 +728,8 @@
     const n = series.length;
     const W = getChartWidth('view-overview');
     const isWide = W >= 680;
-    const H = isWide ? 214 : 198;
-    const padL = isWide ? 58 : 50;
+    const H = isWide ? 216 : 198;
+    const padL = isWide ? 60 : 52;
     const padR = 24;
     const padT = 14;
     const padB = 30;
@@ -705,34 +750,34 @@
       x: getX(i),
       yCum: getY(d.cumulative),
       yDep: getY(d.deposit),
-      barH: Math.max(2.5, baseY - getY(d.deposit))
+      barH: d.deposit > 0 ? Math.max(4.5, baseY - getY(d.deposit)) : 2.5
     }));
 
-    const linePath = buildMonotonePath(points);
+    const linePath = buildMonotonePath(points, 'yCum');
     const areaPath = points.length > 1
       ? `${linePath} L ${points[n - 1].x.toFixed(1)} ${baseY.toFixed(1)} L ${points[0].x.toFixed(1)} ${baseY.toFixed(1)} Z`
       : '';
 
-    const barW = Math.max(3.5, Math.min(isWide ? 18 : 14, slot * 0.34));
-    const barR = Math.min(4.5, barW / 2.4);
+    const barW = Math.max(3.5, Math.min(isWide ? 16 : 13, slot * 0.34));
+    const barR = Math.min(4, barW / 2.3);
     const plan = computeLabelPlan(n, slot, isWide, true);
     const sel = points[selectedIdx] || null;
 
     return `
       <svg class="chart-svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Grafik Perkembangan Total Dana Investasi dan Tabungan">
         <defs>
-          <linearGradient id="areaBlueGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#2563EB" stop-opacity="0.16"/>
-            <stop offset="65%" stop-color="#3B82F6" stop-opacity="0.04"/>
-            <stop offset="100%" stop-color="#3B82F6" stop-opacity="0"/>
+          <linearGradient id="areaEmeraldGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#10B981" stop-opacity="0.20"/>
+            <stop offset="68%" stop-color="#10B981" stop-opacity="0.05"/>
+            <stop offset="100%" stop-color="#10B981" stop-opacity="0"/>
           </linearGradient>
-          <linearGradient id="barLightBlue" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#BFDBFE" stop-opacity="0.9"/>
-            <stop offset="100%" stop-color="#EFF6FF" stop-opacity="0.55"/>
+          <linearGradient id="barEmeraldSoft" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#6EE7B7" stop-opacity="0.88"/>
+            <stop offset="100%" stop-color="#A7F3D0" stop-opacity="0.58"/>
           </linearGradient>
-          <linearGradient id="barActiveBlue" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#3B82F6" stop-opacity="0.95"/>
-            <stop offset="100%" stop-color="#93C5FD" stop-opacity="0.75"/>
+          <linearGradient id="barEmeraldActive" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#10B981" stop-opacity="0.98"/>
+            <stop offset="100%" stop-color="#34D399" stop-opacity="0.82"/>
           </linearGradient>
         </defs>
 
@@ -751,27 +796,27 @@
         ${sel ? `
           <rect x="${(sel.x - Math.min(slot * 0.46, 22)).toFixed(1)}" y="${padT}"
             width="${(Math.min(slot * 0.46, 22) * 2).toFixed(1)}" height="${plotH.toFixed(1)}"
-            rx="6" fill="#EFF6FF" fill-opacity="0.55"/>
+            rx="6" fill="#ECFDF5" fill-opacity="0.72"/>
           <line x1="${sel.x.toFixed(1)}" y1="${padT}" x2="${sel.x.toFixed(1)}" y2="${baseY.toFixed(1)}"
-            stroke="#93C5FD" stroke-width="1" stroke-dasharray="3 3"/>
+            stroke="#6EE7B7" stroke-width="1" stroke-dasharray="3 3"/>
         ` : ''}
 
-        <!-- Smooth Gradient Area Fill -->
-        ${areaPath ? `<path d="${areaPath}" fill="url(#areaBlueGrad)"/>` : ''}
+        <!-- Smooth Emerald Gradient Area Fill -->
+        ${areaPath ? `<path d="${areaPath}" fill="url(#areaEmeraldGrad)"/>` : ''}
 
-        <!-- Monthly Deposit Bars -->
+        <!-- Mini Monthly Deposit Bars Aligned at Rp 0 Baseline -->
         ${points.map((p) => {
           const isSel = p.i === selectedIdx;
           return `
             <rect x="${(p.x - barW / 2).toFixed(1)}" y="${(baseY - p.barH).toFixed(1)}"
               width="${barW.toFixed(1)}" height="${p.barH.toFixed(1)}" rx="${barR.toFixed(1)}"
-              fill="${isSel ? 'url(#barActiveBlue)' : 'url(#barLightBlue)'}"/>
+              fill="${isSel ? 'url(#barEmeraldActive)' : 'url(#barEmeraldSoft)'}"/>
           `;
         }).join('')}
 
-        <!-- Smooth Cumulative Growth Curve -->
+        <!-- Smooth Cumulative Emerald Curve -->
         ${points.length > 1
-          ? `<path d="${linePath}" fill="none" stroke="#2563EB" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>`
+          ? `<path d="${linePath}" fill="none" stroke="#10B981" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`
           : ''}
 
         <!-- Data Nodes (aligned to adaptive interval + selected point) -->
@@ -780,9 +825,9 @@
           const showNode = isSel || plan.isShown(p.i);
           if (!showNode) return '';
           return `
-            ${isSel ? `<circle cx="${p.x.toFixed(1)}" cy="${p.yCum.toFixed(1)}" r="8" fill="#2563EB" fill-opacity="0.14"/>` : ''}
-            <circle cx="${p.x.toFixed(1)}" cy="${p.yCum.toFixed(1)}" r="${isSel ? 4.5 : 3.2}"
-              fill="${isSel ? '#2563EB' : '#FFFFFF'}" stroke="${isSel ? '#FFFFFF' : '#2563EB'}" stroke-width="${isSel ? 2 : 1.8}"/>
+            ${isSel ? `<circle cx="${p.x.toFixed(1)}" cy="${p.yCum.toFixed(1)}" r="8.5" fill="#10B981" fill-opacity="0.18"/>` : ''}
+            <circle cx="${p.x.toFixed(1)}" cy="${p.yCum.toFixed(1)}" r="${isSel ? 4.6 : 3.3}"
+              fill="${isSel ? '#10B981' : '#FFFFFF'}" stroke="${isSel ? '#FFFFFF' : '#10B981'}" stroke-width="2"/>
           `;
         }).join('')}
 
@@ -792,19 +837,230 @@
           const isSel = p.i === selectedIdx;
           return `
             <line x1="${p.x.toFixed(1)}" y1="${baseY.toFixed(1)}" x2="${p.x.toFixed(1)}" y2="${(baseY + 4).toFixed(1)}"
-              stroke="${isSel ? '#3B82F6' : '#CBD5E1'}" stroke-width="1"/>
+              stroke="${isSel ? '#10B981' : '#CBD5E1'}" stroke-width="1"/>
             <text x="${p.x.toFixed(1)}" y="${H - 8}" text-anchor="middle"
-              fill="${isSel ? '#1D4ED8' : '#64748B'}" font-size="11" font-weight="${isSel ? '700' : '500'}">${escapeHtml(plan.text(p))}</text>
+              fill="${isSel ? '#047857' : '#64748B'}" font-size="11" font-weight="${isSel ? '700' : '500'}">${escapeHtml(plan.text(p))}</text>
           `;
         }).join('')}
 
         <!-- Interactive Full-Height Hit Columns -->
         ${points.map((p) => `
-          <rect class="chart-hit" data-chart-idx="${p.i}" x="${(p.x - slot / 2).toFixed(1)}" y="${padT}"
+          <rect class="chart-hit chart-hit-emerald" data-chart-idx="${p.i}" x="${(p.x - slot / 2).toFixed(1)}" y="${padT}"
             width="${slot.toFixed(1)}" height="${(H - padT).toFixed(1)}" fill="transparent" style="cursor:pointer">
             <title>${escapeHtml(chartAxisLabel(p, true))} — Akumulasi ${escapeHtml(formatRp(p.cumulative))} | Setoran ${escapeHtml(formatRp(p.deposit))}</title>
           </rect>
         `).join('')}
+      </svg>
+    `;
+  }
+
+  // ==========================================================================
+  // Compounding (CAGR) Projection Calculator & Dual-Curve SVG Chart
+  // ==========================================================================
+
+  function getDefaultSimParams(summary) {
+    const initial = Math.max(0, Math.round(summary.totalPortfolio || 0));
+    const series = summary.monthlySeries || [];
+    let monthly = 0;
+    if (series.length) {
+      const last = series[series.length - 1];
+      if (last && last.deposit > 0) {
+        monthly = Math.round(last.deposit);
+      } else if (summary.totalPortfolio / series.length > 0) {
+        monthly = Math.round(summary.totalPortfolio / series.length);
+      } else if (summary.totalInvestedAll / series.length > 0) {
+        monthly = Math.round(summary.totalInvestedAll / series.length);
+      }
+    }
+    return { initial, monthly, years: 10, cagr: 10 };
+  }
+
+  function getEffectiveSimParams(summary) {
+    const defaults = getDefaultSimParams(summary);
+    const years = Math.min(30, Math.max(1, Math.round(Number(state.sim.years) || 10)));
+    const cagrRaw = Number(state.sim.cagr);
+    const cagr = isFinite(cagrRaw) ? Math.min(30, Math.max(1, cagrRaw)) : 10;
+    const initial = state.sim.customInitial !== null
+      ? Math.max(0, Math.round(state.sim.customInitial))
+      : defaults.initial;
+    const monthly = state.sim.customMonthly !== null
+      ? Math.max(0, Math.round(state.sim.customMonthly))
+      : defaults.monthly;
+    const isCustomized = years !== 10
+      || Math.abs(cagr - 10) > 1e-6
+      || state.sim.customInitial !== null
+      || state.sim.customMonthly !== null;
+    return { initial, monthly, years, cagr, defaults, isCustomized };
+  }
+
+  function computeCompoundingProjection({ initial, monthly, years, cagr }) {
+    const rAnnual = Math.max(0, Number(cagr) || 0) / 100;
+    const rMonthly = Math.pow(1 + rAnnual, 1 / 12) - 1;
+    const points = [{
+      year: 0,
+      principal: Math.round(initial),
+      asset: Math.round(initial),
+      profit: 0
+    }];
+
+    let bal = initial;
+    const totalMonths = years * 12;
+    for (let m = 1; m <= totalMonths; m++) {
+      bal = bal * (1 + rMonthly) + monthly;
+      if (m % 12 === 0) {
+        const yr = m / 12;
+        const principal = Math.round(initial + monthly * m);
+        const asset = Math.max(principal, Math.round(bal));
+        points.push({
+          year: yr,
+          principal,
+          asset,
+          profit: asset - principal
+        });
+      }
+    }
+
+    const last = points[points.length - 1];
+    const totalPrincipal = last.principal;
+    const totalAsset = last.asset;
+    const totalProfit = last.profit;
+    const profitRatio = totalPrincipal > 0 ? totalProfit / totalPrincipal : 0;
+    const multiple = totalPrincipal > 0 ? totalAsset / totalPrincipal : 1;
+
+    return { points, totalPrincipal, totalAsset, totalProfit, profitRatio, multiple };
+  }
+
+  function renderCompoundingChartSVG(proj, selectedYear) {
+    const pts = proj.points || [];
+    if (!pts.length) return '';
+
+    const years = pts.length - 1;
+    const W = getChartWidth('view-overview');
+    const isWide = W >= 680;
+    const H = isWide ? 222 : 204;
+    const padL = isWide ? 66 : 56;
+    const padR = 24;
+    const padT = 16;
+    const padB = 30;
+    const plotW = Math.max(120, W - padL - padR);
+    const plotH = H - padT - padB;
+    const baseY = padT + plotH;
+
+    const maxVal = Math.max(1000000, proj.totalAsset, proj.totalPrincipal);
+    const { yMax, ticks } = niceScale(maxVal * 1.06, 4);
+
+    const sideInset = Math.min(18, plotW * 0.04);
+    const innerW = Math.max(80, plotW - sideInset * 2);
+    const getX = (yr) => years <= 0 ? padL + plotW / 2 : padL + sideInset + (yr / years) * innerW;
+    const getY = (val) => padT + plotH - (Math.max(0, val) / yMax) * plotH;
+
+    const coords = pts.map((p) => ({
+      ...p,
+      x: getX(p.year),
+      yPrincipal: getY(p.principal),
+      yAsset: getY(p.asset)
+    }));
+
+    const assetPath = buildMonotonePath(coords, 'yAsset');
+    const principalPath = coords.map((c, idx) => `${idx === 0 ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.yPrincipal.toFixed(1)}`).join(' ');
+    const assetAreaPath = coords.length > 1
+      ? `${assetPath} L ${coords[coords.length - 1].x.toFixed(1)} ${baseY.toFixed(1)} L ${coords[0].x.toFixed(1)} ${baseY.toFixed(1)} Z`
+      : '';
+    const profitGapPath = coords.length > 1
+      ? `${assetPath} L ${coords[coords.length - 1].x.toFixed(1)} ${coords[coords.length - 1].yPrincipal.toFixed(1)} L ${coords[0].x.toFixed(1)} ${coords[0].yPrincipal.toFixed(1)} Z`
+      : '';
+
+    const minLabelGap = isWide ? 68 : 50;
+    const pxPerYear = years > 0 ? innerW / years : innerW;
+    const candidateSteps = [1, 2, 3, 5, 10];
+    const yearStep = candidateSteps.find((st) => st * pxPerYear >= minLabelGap) || 10;
+    const isYearShown = (yr) => {
+      if (yr === 0 || yr === years) return true;
+      if (yr % yearStep !== 0) return false;
+      return (years - yr) * pxPerYear >= minLabelGap * 0.7;
+    };
+
+    const activeIdx = (selectedYear != null && selectedYear >= 0 && selectedYear <= years) ? selectedYear : years;
+    const sel = coords[activeIdx] || coords[coords.length - 1];
+    const hitW = years > 0 ? innerW / years : plotW;
+
+    return `
+      <svg class="chart-svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Grafik Simulasi Pertumbuhan Aset Compounding">
+        <defs>
+          <linearGradient id="simEmeraldGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#10B981" stop-opacity="0.20"/>
+            <stop offset="72%" stop-color="#10B981" stop-opacity="0.04"/>
+            <stop offset="100%" stop-color="#10B981" stop-opacity="0"/>
+          </linearGradient>
+        </defs>
+
+        <!-- Gridlines & Y Labels -->
+        ${ticks.map((t) => {
+          const y = getY(t);
+          return `
+            <line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}"
+              stroke="${t === 0 ? '#E2E8F0' : '#F1F5F9'}" stroke-width="1"/>
+            <text x="${padL - 10}" y="${(y + 3.5).toFixed(1)}" text-anchor="end"
+              fill="#94A3B8" font-size="10.5" font-weight="500">${escapeHtml(formatRpCompact(t))}</text>
+          `;
+        }).join('')}
+
+        <!-- Selected Year Guide -->
+        ${sel ? `
+          <line x1="${sel.x.toFixed(1)}" y1="${padT}" x2="${sel.x.toFixed(1)}" y2="${baseY.toFixed(1)}"
+            stroke="#A7F3D0" stroke-width="1.2" stroke-dasharray="3 3"/>
+        ` : ''}
+
+        <!-- Soft Emerald Area Fill & Compounding Wedge -->
+        ${assetAreaPath ? `<path d="${assetAreaPath}" fill="url(#simEmeraldGrad)"/>` : ''}
+        ${profitGapPath ? `<path d="${profitGapPath}" fill="#10B981" fill-opacity="0.06"/>` : ''}
+
+        <!-- Curve 1: Total Modal Disetor (Linear Soft Blue Dashed) -->
+        ${coords.length > 1
+          ? `<path d="${principalPath}" fill="none" stroke="#60A5FA" stroke-width="2" stroke-dasharray="5 4" stroke-linecap="round"/>`
+          : ''}
+
+        <!-- Curve 2: Estimasi Nilai Aset / Compounding (Exponential Emerald) -->
+        ${coords.length > 1
+          ? `<path d="${assetPath}" fill="none" stroke="#10B981" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>`
+          : ''}
+
+        <!-- Sampled Nodes on Both Curves -->
+        ${coords.map((c) => {
+          const isSel = c.year === activeIdx;
+          if (!isSel && !isYearShown(c.year)) return '';
+          return `
+            <circle cx="${c.x.toFixed(1)}" cy="${c.yPrincipal.toFixed(1)}" r="${isSel ? 3.8 : 2.6}"
+              fill="${isSel ? '#3B82F6' : '#FFFFFF'}" stroke="${isSel ? '#FFFFFF' : '#60A5FA'}" stroke-width="1.8"/>
+            ${isSel ? `<circle cx="${c.x.toFixed(1)}" cy="${c.yAsset.toFixed(1)}" r="8.5" fill="#10B981" fill-opacity="0.18"/>` : ''}
+            <circle cx="${c.x.toFixed(1)}" cy="${c.yAsset.toFixed(1)}" r="${isSel ? 4.6 : 3.2}"
+              fill="${isSel ? '#10B981' : '#FFFFFF'}" stroke="${isSel ? '#FFFFFF' : '#10B981'}" stroke-width="2"/>
+          `;
+        }).join('')}
+
+        <!-- X-Axis Year Labels -->
+        ${coords.map((c) => {
+          if (!isYearShown(c.year)) return '';
+          const isSel = c.year === activeIdx;
+          return `
+            <line x1="${c.x.toFixed(1)}" y1="${baseY.toFixed(1)}" x2="${c.x.toFixed(1)}" y2="${(baseY + 4).toFixed(1)}"
+              stroke="${isSel ? '#10B981' : '#CBD5E1'}" stroke-width="1"/>
+            <text x="${c.x.toFixed(1)}" y="${H - 8}" text-anchor="middle"
+              fill="${isSel ? '#047857' : '#64748B'}" font-size="11" font-weight="${isSel ? '700' : '500'}">Thn ${c.year}</text>
+          `;
+        }).join('')}
+
+        <!-- Hit Columns for Hover / Tap Inspection -->
+        ${coords.map((c) => {
+          const hx = Math.max(padL, c.x - hitW / 2);
+          const hw = Math.min(W - padR - hx, hitW);
+          return `
+            <rect class="chart-hit chart-hit-emerald" data-sim-year="${c.year}" x="${hx.toFixed(1)}" y="${padT}"
+              width="${Math.max(8, hw).toFixed(1)}" height="${(H - padT).toFixed(1)}" fill="transparent" style="cursor:pointer">
+              <title>Tahun ke-${c.year} — Nilai Aset ${escapeHtml(formatRp(c.asset))} | Modal ${escapeHtml(formatRp(c.principal))} | Profit +${escapeHtml(formatRp(c.profit))}</title>
+            </rect>
+          `;
+        }).join('')}
       </svg>
     `;
   }
@@ -950,7 +1206,242 @@
   function renderHeaderMeta() {
     const eyebrow = document.getElementById('header-eyebrow');
     if (eyebrow) {
-      eyebrow.textContent = `PERENCANAAN KEUANGAN PRIBADI • ${state.months.length} BULAN TERCATAT`;
+      eyebrow.textContent = `${state.months.length} Bulan Tercatat`;
+    }
+  }
+
+  function formatMoneyInputLive(el) {
+    const raw = String(el.value || '');
+    const sel = el.selectionStart != null ? el.selectionStart : raw.length;
+    const digitsRight = raw.slice(sel).replace(/[^\d]/g, '').length;
+    const onlyDigits = raw.replace(/[^\d]/g, '');
+    if (!onlyDigits) {
+      el.value = '';
+      return 0;
+    }
+    const num = Math.min(1000000000000, parseInt(onlyDigits, 10) || 0);
+    const formatted = num.toLocaleString('id-ID');
+    el.value = formatted;
+    if (document.activeElement === el && typeof el.setSelectionRange === 'function') {
+      let pos = formatted.length;
+      if (digitsRight > 0) {
+        let count = 0;
+        for (let i = formatted.length - 1; i >= 0; i--) {
+          if (/\d/.test(formatted[i])) count++;
+          if (count === digitsRight) {
+            pos = i;
+            break;
+          }
+        }
+      }
+      try {
+        el.setSelectionRange(pos, pos);
+      } catch (err) {}
+    }
+    return num;
+  }
+
+  function renderSimReadoutHtml(pt) {
+    if (!pt) return '';
+    return `
+      <div class="chart-readout-left">
+        <span class="chart-readout-dot is-emerald"></span>
+        <span class="chart-readout-month">Tahun ke-${pt.year}</span>
+      </div>
+      <div class="chart-readout-metrics tabular">
+        <span class="chart-metric-item"><span class="chart-metric-lbl">Modal</span><strong class="is-blue-slate">${escapeHtml(formatRp(pt.principal))}</strong></span>
+        <span class="chart-metric-sep" aria-hidden="true"></span>
+        <span class="chart-metric-item"><span class="chart-metric-lbl">Profit</span><strong class="is-emerald">+${escapeHtml(formatRp(pt.profit))}</strong></span>
+        <span class="chart-metric-sep" aria-hidden="true"></span>
+        <span class="chart-metric-item"><span class="chart-metric-lbl">Nilai Aset</span><strong class="is-emerald-deep">${escapeHtml(formatRp(pt.asset))}</strong></span>
+      </div>
+    `;
+  }
+
+  function updateSimOutputsDOM(summary) {
+    const simParams = getEffectiveSimParams(summary);
+    const proj = computeCompoundingProjection(simParams);
+    const activeYr = (state.sim.selectedYear != null && state.sim.selectedYear >= 0 && state.sim.selectedYear <= simParams.years)
+      ? state.sim.selectedYear
+      : simParams.years;
+    const activePt = proj.points[activeYr] || proj.points[proj.points.length - 1];
+
+    const elPrincipal = document.getElementById('sim-sum-principal');
+    const elPrincipalSub = document.getElementById('sim-sum-principal-sub');
+    const elProfit = document.getElementById('sim-sum-profit');
+    const elProfitPct = document.getElementById('sim-sum-profit-pct');
+    const elFinal = document.getElementById('sim-sum-final');
+    const elFinalSub = document.getElementById('sim-sum-final-sub');
+    const elReadout = document.getElementById('sim-chart-readout');
+    const elWrap = document.getElementById('sim-chart-wrap');
+    const elReset = document.getElementById('sim-reset-btn');
+
+    if (elPrincipal) {
+      const pFmt = formatRp(proj.totalPrincipal);
+      elPrincipal.textContent = pFmt;
+      elPrincipal.classList.toggle('is-long', pFmt.length >= 16);
+    }
+    if (elPrincipalSub) {
+      elPrincipalSub.textContent = `Modal awal + ${simParams.years * 12}x setoran`;
+    }
+    if (elProfit) {
+      const prFmt = '+' + formatRp(proj.totalProfit);
+      elProfit.textContent = prFmt;
+      elProfit.classList.toggle('is-long', prFmt.length >= 16);
+    }
+    if (elProfitPct) {
+      elProfitPct.textContent = `+${formatPct(proj.profitRatio)} imbal hasil`;
+    }
+    if (elFinal) {
+      const fFmt = formatRp(proj.totalAsset);
+      elFinal.textContent = fFmt;
+      elFinal.classList.toggle('is-long', fFmt.length >= 16);
+    }
+    if (elFinalSub) {
+      const cagrStr = Number.isInteger(simParams.cagr)
+        ? String(simParams.cagr)
+        : simParams.cagr.toFixed(1).replace('.', ',');
+      const multStr = proj.multiple >= 1.05 ? ` • ${proj.multiple.toFixed(1).replace('.', ',')}x modal` : '';
+      elFinalSub.textContent = `Tahun ke-${simParams.years} (CAGR ${cagrStr}%/thn${multStr})`;
+    }
+    if (elReadout) {
+      elReadout.innerHTML = renderSimReadoutHtml(activePt);
+    }
+    if (elWrap) {
+      elWrap.innerHTML = renderCompoundingChartSVG(proj, activeYr);
+    }
+    if (elReset) {
+      elReset.hidden = !simParams.isCustomized;
+    }
+  }
+
+  function bindSimulationControls(summary) {
+    const initialInput = document.getElementById('sim-initial-input');
+    const monthlyInput = document.getElementById('sim-monthly-input');
+    const yearsInput = document.getElementById('sim-years-input');
+    const yearsRange = document.getElementById('sim-years-range');
+    const cagrInput = document.getElementById('sim-cagr-input');
+    const cagrRange = document.getElementById('sim-cagr-range');
+    const resetBtn = document.getElementById('sim-reset-btn');
+
+    if (!initialInput || !monthlyInput || !yearsInput || !yearsRange || !cagrInput || !cagrRange) return;
+
+    const setRangePct = (rangeEl, val, min, max) => {
+      const pct = Math.min(100, Math.max(0, ((val - min) / (max - min)) * 100));
+      rangeEl.style.setProperty('--pct', pct.toFixed(1) + '%');
+    };
+
+    initialInput.addEventListener('input', () => {
+      const num = formatMoneyInputLive(initialInput);
+      state.sim.customInitial = num;
+      updateSimOutputsDOM(summary);
+    });
+    initialInput.addEventListener('blur', () => {
+      if (!initialInput.value.trim()) {
+        initialInput.value = '0';
+      }
+    });
+
+    monthlyInput.addEventListener('input', () => {
+      const num = formatMoneyInputLive(monthlyInput);
+      state.sim.customMonthly = num;
+      updateSimOutputsDOM(summary);
+    });
+    monthlyInput.addEventListener('blur', () => {
+      if (!monthlyInput.value.trim()) {
+        monthlyInput.value = '0';
+      }
+    });
+
+    yearsRange.addEventListener('input', () => {
+      const yr = Math.min(30, Math.max(1, parseInt(yearsRange.value, 10) || 10));
+      state.sim.years = yr;
+      if (state.sim.selectedYear != null && state.sim.selectedYear > yr) {
+        state.sim.selectedYear = null;
+      }
+      yearsInput.value = String(yr);
+      setRangePct(yearsRange, yr, 1, 30);
+      updateSimOutputsDOM(summary);
+    });
+
+    yearsInput.addEventListener('input', () => {
+      const digits = yearsInput.value.replace(/[^\d]/g, '');
+      if (!digits) return;
+      let yr = parseInt(digits, 10);
+      if (yr > 30) {
+        yr = 30;
+        yearsInput.value = '30';
+      }
+      const clamped = Math.min(30, Math.max(1, yr));
+      state.sim.years = clamped;
+      if (state.sim.selectedYear != null && state.sim.selectedYear > clamped) {
+        state.sim.selectedYear = null;
+      }
+      yearsRange.value = String(clamped);
+      setRangePct(yearsRange, clamped, 1, 30);
+      updateSimOutputsDOM(summary);
+    });
+    yearsInput.addEventListener('blur', () => {
+      const yr = Math.min(30, Math.max(1, parseInt(yearsInput.value.replace(/[^\d]/g, ''), 10) || 10));
+      state.sim.years = yr;
+      yearsInput.value = String(yr);
+      yearsRange.value = String(yr);
+      setRangePct(yearsRange, yr, 1, 30);
+      updateSimOutputsDOM(summary);
+    });
+
+    cagrRange.addEventListener('input', () => {
+      const cg = Math.min(30, Math.max(1, parseFloat(cagrRange.value) || 10));
+      state.sim.cagr = cg;
+      cagrInput.value = Number.isInteger(cg) ? String(cg) : cg.toFixed(1).replace('.', ',');
+      setRangePct(cagrRange, cg, 1, 30);
+      updateSimOutputsDOM(summary);
+    });
+
+    cagrInput.addEventListener('input', () => {
+      const norm = cagrInput.value.replace(',', '.').replace(/[^0-9.]/g, '');
+      if (!norm || norm === '.') return;
+      let cg = parseFloat(norm);
+      if (!isFinite(cg)) return;
+      if (cg > 30) {
+        cg = 30;
+        cagrInput.value = '30';
+      }
+      const clamped = Math.min(30, Math.max(1, Math.round(cg * 10) / 10));
+      state.sim.cagr = clamped;
+      cagrRange.value = String(clamped);
+      setRangePct(cagrRange, clamped, 1, 30);
+      updateSimOutputsDOM(summary);
+    });
+    cagrInput.addEventListener('blur', () => {
+      const norm = cagrInput.value.replace(',', '.').replace(/[^0-9.]/g, '');
+      const parsed = parseFloat(norm);
+      const cg = isFinite(parsed) ? Math.min(30, Math.max(1, Math.round(parsed * 10) / 10)) : 10;
+      state.sim.cagr = cg;
+      cagrInput.value = Number.isInteger(cg) ? String(cg) : cg.toFixed(1).replace('.', ',');
+      cagrRange.value = String(cg);
+      setRangePct(cagrRange, cg, 1, 30);
+      updateSimOutputsDOM(summary);
+    });
+
+    if (resetBtn) {
+      resetBtn.addEventListener('click', () => {
+        state.sim.years = 10;
+        state.sim.cagr = 10;
+        state.sim.customInitial = null;
+        state.sim.customMonthly = null;
+        state.sim.selectedYear = null;
+        const defs = getDefaultSimParams(summary);
+        initialInput.value = defs.initial.toLocaleString('id-ID');
+        monthlyInput.value = defs.monthly.toLocaleString('id-ID');
+        yearsInput.value = '10';
+        yearsRange.value = '10';
+        cagrInput.value = '10';
+        cagrRange.value = '10';
+        setRangePct(yearsRange, 10, 1, 30);
+        setRangePct(cagrRange, 10, 1, 30);
+        updateSimOutputsDOM(summary);
+      });
     }
   }
 
@@ -989,49 +1480,65 @@
     const activePoint = series[state.selectedChartIdx];
     const lastSeries = series[series.length - 1];
 
-    const fxValText = state.fx.loading && !state.fx.rate
-      ? 'Memuat...'
-      : (state.fx.rate ? formatRp(state.fx.rate) : 'Offline');
+    const fxPillText = state.fx.rate
+      ? `1 USD ≈ ${formatRp(state.fx.rate)}`
+      : (state.fx.loading ? '1 USD ≈ Memuat...' : '1 USD • Offline');
+
+    const lastDepositVal = lastSeries ? lastSeries.deposit : 0;
+    const lastDepositText = (lastDepositVal > 0 ? '+' : '') + formatRp(lastDepositVal);
+    const lastDepositClass = lastDepositVal < 0 ? 'is-coral' : 'is-emerald';
+    const dailyText = formatRp(currentDaily.total);
+
+    const simParams = getEffectiveSimParams(summary);
+    const simProj = computeCompoundingProjection(simParams);
+    const activeSimYear = (state.sim.selectedYear != null && state.sim.selectedYear >= 0 && state.sim.selectedYear <= simParams.years)
+      ? state.sim.selectedYear
+      : simParams.years;
+    const activeSimPt = simProj.points[activeSimYear] || simProj.points[simProj.points.length - 1];
+    const yearsRangePct = (((simParams.years - 1) / 29) * 100).toFixed(1);
+    const cagrRangePct = (((simParams.cagr - 1) / 29) * 100).toFixed(1);
+    const cagrDisplay = Number.isInteger(simParams.cagr)
+      ? String(simParams.cagr)
+      : simParams.cagr.toFixed(1).replace('.', ',');
+    const multDisplay = simProj.multiple >= 1.05 ? ` • ${simProj.multiple.toFixed(1).replace('.', ',')}x modal` : '';
+
+    const pFmt = formatRp(simProj.totalPrincipal);
+    const prFmt = '+' + formatRp(simProj.totalProfit);
+    const fFmt = formatRp(simProj.totalAsset);
 
     root.innerHTML = `
       <div class="stack-md">
-        <!-- Hero Fintech Card -->
+        <!-- Clean White Hero Fintech Card (Gotrade Style) -->
         <section class="hero-card">
           <div class="hero-top">
-            <div class="hero-main-col">
-              <span class="hero-label">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></svg>
-                Total Dana Investasi &amp; Tabungan
+            <div class="hero-title-row">
+              <span class="hero-icon-box" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></svg>
               </span>
-              <div class="hero-amount tabular">${escapeHtml(formatRp(summary.totalPortfolio))}</div>
+              <span class="hero-label">Total Dana Investasi &amp; Tabungan</span>
             </div>
-            <div class="hero-side-col">
-              <span class="hero-badge">${state.months.length} Bulan</span>
-              <button type="button" class="hero-fx-badge" data-action="refresh-fx" title="Ketuk untuk perbarui kurs USD/IDR">
-                <span class="hero-fx-label">
-                  1 USD
-                  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
-                </span>
-                <span class="hero-fx-val tabular">${escapeHtml(fxValText)}</span>
-              </button>
-            </div>
+            <button type="button" class="hero-fx-pill tabular" data-action="refresh-fx" title="Ketuk untuk perbarui kurs USD/IDR">
+              <span>${escapeHtml(fxPillText)}</span>
+            </button>
           </div>
+
+          <div class="hero-amount tabular">${escapeHtml(formatRp(summary.totalPortfolio))}</div>
+
           <div class="hero-meta-row">
             <div class="hero-meta-item">
               <span class="hero-meta-label">Setoran Bulan Terakhir</span>
-              <span class="hero-meta-value tabular">${lastSeries ? (lastSeries.deposit >= 0 ? '+' : '') + escapeHtml(formatRp(lastSeries.deposit)) : 'Rp 0'}</span>
+              <span class="hero-meta-value ${lastDepositClass} ${lastDepositText.length >= 14 ? 'is-long' : ''} tabular">${escapeHtml(lastDepositText)}</span>
             </div>
             <div class="hero-meta-item">
               <span class="hero-meta-label">Rata-rata Porsi Investasi</span>
-              <span class="hero-meta-value tabular">${escapeHtml(formatPct(summary.avgInvestRate))}</span>
-            </div>
-            <div class="hero-meta-item">
-              <span class="hero-meta-label">Total Income Tercatat</span>
-              <span class="hero-meta-value tabular">${escapeHtml(formatRp(summary.totalIncomeAll))}</span>
+              <span class="hero-meta-value is-dark tabular">${escapeHtml(formatPct(summary.avgInvestRate))}</span>
             </div>
             <div class="hero-meta-item">
               <span class="hero-meta-label">Pengeluaran Harian (${escapeHtml(currentDaily.monthLabelShort)})</span>
-              <span class="hero-meta-value expense tabular">${escapeHtml(formatRp(currentDaily.total))}</span>
+              <span class="hero-meta-value is-coral ${dailyText.length >= 14 ? 'is-long' : ''} tabular">
+                <span>${escapeHtml(dailyText)}</span>
+                <span class="coral-dot" aria-hidden="true"></span>
+              </span>
             </div>
           </div>
         </section>
@@ -1040,18 +1547,22 @@
         <section class="card">
           <div class="section-head">
             <h2 class="section-title">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2563EB" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#64748B" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
               Rincian Portofolio &amp; Dana Darurat
             </h2>
-            <span class="section-pill tabular">${escapeHtml(formatRp(summary.totalPortfolio))}</span>
+            <span class="section-pill tabular">Total ${escapeHtml(formatRp(summary.totalPortfolio))}</span>
           </div>
           ${summary.instruments.length ? `
             <div class="instrument-grid">
               ${summary.instruments.map((inst) => {
                 const ratio = summary.totalPortfolio > 0 ? inst.amount / summary.totalPortfolio : 0;
+                const isUsd = Boolean(inst.isUsdCash || isUsdCashName(inst.name));
+                const usdStr = isUsd ? formatUsd(inst.amount, state.fx.rate) : null;
                 const cardClass = inst.isCash
                   ? (inst.isDeficit ? 'instrument-card is-cash is-deficit' : 'instrument-card is-cash')
-                  : 'instrument-card';
+                  : (isUsd ? 'instrument-card is-usd-card' : 'instrument-card');
+                const primaryValStr = isUsd ? (usdStr || formatRp(inst.amount)) : formatRp(inst.amount);
+                const valLenClass = primaryValStr.length >= 15 ? 'is-xlong' : (primaryValStr.length >= 13 ? 'is-long' : '');
                 return `
                   <div class="${cardClass}">
                     <div class="instrument-top">
@@ -1059,7 +1570,14 @@
                       <span class="instrument-dot" style="background:${inst.color}"></span>
                     </div>
                     <div class="instrument-bottom">
-                      <span class="instrument-val tabular">${escapeHtml(formatRp(inst.amount))}</span>
+                      ${isUsd ? `
+                        <div class="instrument-val-stack">
+                          <span class="instrument-val ${valLenClass} tabular">${escapeHtml(primaryValStr)}</span>
+                          <span class="instrument-sub-val tabular">${usdStr ? `&approx; ${escapeHtml(formatRp(inst.amount))}` : (state.fx.loading ? 'Memuat kurs USD...' : 'Menunggu kurs USD')}</span>
+                        </div>
+                      ` : `
+                        <span class="instrument-val ${valLenClass} tabular">${escapeHtml(primaryValStr)}</span>
+                      `}
                       <span class="pct-chip tabular">${escapeHtml(formatPct(ratio))}</span>
                     </div>
                   </div>
@@ -1069,11 +1587,11 @@
           ` : '<div class="empty-state">Belum ada alokasi investasi atau dana darurat.</div>'}
         </section>
 
-        <!-- Growth Combo Chart -->
+        <!-- Growth Combo Chart (Emerald Green #10B981) -->
         <section class="card chart-card">
           <div class="chart-header">
             <h2 class="section-title">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2563EB" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#64748B" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>
               Grafik Perkembangan Total Dana Investasi &amp; Tabungan
             </h2>
             <div class="chart-legend">
@@ -1081,21 +1599,21 @@
                 const st = getChartStepForView('view-overview', series.length);
                 return st > 1 ? `<span class="chart-step-chip">Interval ${st} bln</span>` : '';
               })()}
-              <span class="legend-item"><span class="legend-dot" style="background:#2563EB"></span>Akumulasi Total</span>
-              <span class="legend-item"><span class="legend-dot" style="background:#93C5FD"></span>Setoran Bulanan</span>
+              <span class="legend-item"><span class="legend-dot" style="background:#10B981"></span>Akumulasi Total</span>
+              <span class="legend-item"><span class="legend-dot" style="background:#6EE7B7"></span>Setoran Bulanan</span>
             </div>
           </div>
 
           ${activePoint ? `
-            <div class="chart-readout">
+            <div class="chart-readout is-emerald">
               <div class="chart-readout-left">
-                <span class="chart-readout-dot"></span>
+                <span class="chart-readout-dot is-emerald"></span>
                 <span class="chart-readout-month">${escapeHtml(chartAxisLabel(activePoint, true))}</span>
               </div>
               <div class="chart-readout-metrics tabular">
-                <span class="chart-metric-item"><span class="chart-metric-lbl">Akumulasi</span><strong>${escapeHtml(formatRp(activePoint.cumulative))}</strong></span>
+                <span class="chart-metric-item"><span class="chart-metric-lbl">Akumulasi</span><strong class="is-emerald">${escapeHtml(formatRp(activePoint.cumulative))}</strong></span>
                 <span class="chart-metric-sep" aria-hidden="true"></span>
-                <span class="chart-metric-item"><span class="chart-metric-lbl">Setoran</span><strong class="is-soft">${escapeHtml(formatRp(activePoint.deposit))}</strong></span>
+                <span class="chart-metric-item"><span class="chart-metric-lbl">Setoran</span><strong class="is-emerald-deep">${escapeHtml(formatRp(activePoint.deposit))}</strong></span>
               </div>
             </div>
           ` : ''}
@@ -1105,33 +1623,106 @@
           </div>
         </section>
 
-        <!-- Quick Month Cards -->
-        <section>
-          <div class="section-head" style="padding: 0 2px;">
-            <h2 class="section-title">Arus Kas Per Bulan</h2>
-            <button class="btn-ghost-blue" data-action="go-cashflow">Lihat Detail &rarr;</button>
+        <!-- Asset Growth Simulation Card (Compounding / CAGR) -->
+        <section class="card chart-card sim-card" aria-label="Simulasi Pertumbuhan Aset Compounding">
+          <div class="chart-header">
+            <div class="sim-title-group">
+              <h2 class="section-title">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#10B981" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15c3.5-1 6.5-3.5 11-10"/><polyline points="14 5 18 5 18 9"/></svg>
+                Simulasi Pertumbuhan Aset (Compounding)
+              </h2>
+              <button type="button" id="sim-reset-btn" class="sim-reset-btn" ${simParams.isCustomized ? '' : 'hidden'}>Reset Default</button>
+            </div>
+            <div class="chart-legend">
+              <span class="legend-item"><span class="legend-line-dashed"></span>Total Modal Disetor</span>
+              <span class="legend-item"><span class="legend-dot" style="background:#10B981"></span>Estimasi Nilai Aset</span>
+            </div>
           </div>
-          <div class="month-preview-list">
-            ${state.months.map((m) => {
-              const met = computeMonthMetrics(m);
-              return `
-                <button class="month-preview-card" data-action="open-month" data-month-id="${escapeHtml(m.id)}">
-                  <div class="mp-left">
-                    <span class="mp-eyebrow">Monthly Cash Flow</span>
-                    <span class="mp-name">${escapeHtml(m.label)}</span>
-                    <span class="mp-sub tabular">Income ${escapeHtml(formatRp(met.totalIncome))} • ${met.activeAllocCount} pos aktif</span>
-                  </div>
-                  <div class="mp-right">
-                    <span class="mp-invest tabular">${escapeHtml(formatRp(met.totalInvested))}</span>
-                    <span class="mp-rate tabular">Invest ${escapeHtml(formatPct(met.investRate))}</span>
-                  </div>
-                </button>
-              `;
-            }).join('')}
+
+          <!-- 4 Interactive Controls -->
+          <div class="sim-controls-grid">
+            <div class="sim-control-box">
+              <label class="sim-control-label" for="sim-initial-input">Modal Awal</label>
+              <div class="sim-money-field">
+                <span class="sim-money-prefix">Rp</span>
+                <input id="sim-initial-input" class="sim-money-input tabular" type="text" inputmode="numeric"
+                  value="${escapeHtml(simParams.initial.toLocaleString('id-ID'))}" aria-label="Modal Awal Rupiah" />
+              </div>
+              <span class="sim-control-hint">Otomatis dari total dana saat ini</span>
+            </div>
+
+            <div class="sim-control-box">
+              <label class="sim-control-label" for="sim-monthly-input">Setoran Bulanan</label>
+              <div class="sim-money-field">
+                <span class="sim-money-prefix">Rp</span>
+                <input id="sim-monthly-input" class="sim-money-input tabular" type="text" inputmode="numeric"
+                  value="${escapeHtml(simParams.monthly.toLocaleString('id-ID'))}" aria-label="Setoran Bulanan Rupiah" />
+              </div>
+              <span class="sim-control-hint">Dari setoran rutin bulanan</span>
+            </div>
+
+            <div class="sim-control-box">
+              <div class="sim-slider-top">
+                <label class="sim-control-label" for="sim-years-input">Jangka Waktu</label>
+                <div class="sim-pill-input">
+                  <input id="sim-years-input" class="sim-inline-num tabular" type="text" inputmode="numeric"
+                    value="${simParams.years}" aria-label="Jangka Waktu Tahun" />
+                  <span>Tahun</span>
+                </div>
+              </div>
+              <input id="sim-years-range" class="sim-range is-blue" type="range" min="1" max="30" step="1"
+                value="${simParams.years}" style="--pct:${yearsRangePct}%" aria-label="Geser Jangka Waktu Tahun" />
+              <div class="sim-range-scale tabular"><span>1 thn</span><span>15 thn</span><span>30 thn</span></div>
+            </div>
+
+            <div class="sim-control-box">
+              <div class="sim-slider-top">
+                <label class="sim-control-label" for="sim-cagr-input">Estimasi Return / CAGR</label>
+                <div class="sim-pill-input is-emerald">
+                  <input id="sim-cagr-input" class="sim-inline-num tabular" type="text" inputmode="decimal"
+                    value="${escapeHtml(cagrDisplay)}" aria-label="Estimasi Return CAGR Persen per Tahun" />
+                  <span>% / thn</span>
+                </div>
+              </div>
+              <input id="sim-cagr-range" class="sim-range is-emerald" type="range" min="1" max="30" step="0.5"
+                value="${simParams.cagr}" style="--pct:${cagrRangePct}%" aria-label="Geser Estimasi Return CAGR" />
+              <div class="sim-range-scale tabular"><span>1%</span><span>15%</span><span>30%</span></div>
+            </div>
+          </div>
+
+          <!-- 3 Simulation Result Summary Boxes -->
+          <div class="sim-summary-grid">
+            <div class="sim-sum-card">
+              <span class="sim-sum-label">Total Modal Disetor</span>
+              <span id="sim-sum-principal" class="sim-sum-val ${pFmt.length >= 16 ? 'is-long' : ''} tabular">${escapeHtml(pFmt)}</span>
+              <span id="sim-sum-principal-sub" class="sim-sum-sub tabular">Modal awal + ${simParams.years * 12}x setoran</span>
+            </div>
+            <div class="sim-sum-card is-profit">
+              <div class="sim-sum-top">
+                <span class="sim-sum-label">Estimasi Profit (Compounding)</span>
+              </div>
+              <span id="sim-sum-profit" class="sim-sum-val is-emerald ${prFmt.length >= 16 ? 'is-long' : ''} tabular">${escapeHtml(prFmt)}</span>
+              <span id="sim-sum-profit-pct" class="sim-sum-badge tabular">+${escapeHtml(formatPct(simProj.profitRatio))} imbal hasil</span>
+            </div>
+            <div class="sim-sum-card is-final">
+              <span class="sim-sum-label">Total Nilai Akhir</span>
+              <span id="sim-sum-final" class="sim-sum-val is-final-val ${fFmt.length >= 16 ? 'is-long' : ''} tabular">${escapeHtml(fFmt)}</span>
+              <span id="sim-sum-final-sub" class="sim-sum-sub tabular">Tahun ke-${simParams.years} (CAGR ${escapeHtml(cagrDisplay)}%/thn${escapeHtml(multDisplay)})</span>
+            </div>
+          </div>
+
+          <div id="sim-chart-readout" class="chart-readout is-emerald">
+            ${renderSimReadoutHtml(activeSimPt)}
+          </div>
+
+          <div id="sim-chart-wrap" class="chart-wrap">
+            ${renderCompoundingChartSVG(simProj, activeSimYear)}
           </div>
         </section>
       </div>
     `;
+
+    bindSimulationControls(summary);
   }
 
   function renderDailyExpensesCard(month, met) {
@@ -1782,7 +2373,7 @@
 
         <div class="field">
           <label for="f-amount">Nominal (Rp) — mendukung hitung cepat (+ / -)</label>
-          <input id="f-amount" class="input-control tabular" type="text" inputmode="text"
+          <input id="f-amount" class="input-control tabular" type="text" inputmode="numeric"
             placeholder="Contoh: 1500000 atau 500000-300000"
             value="${escapeHtml(initialAmount)}" />
           <div class="math-preview">
@@ -2219,8 +2810,8 @@
       let allocations = [
         { id: uid(), name: 'Tempat Tinggal', amount: 0, type: 'expense', note: '' },
         { id: uid(), name: 'Hobby / Lifestyle', amount: 0, type: 'expense', note: '' },
-        { id: uid(), name: 'Dana Darurat Rupiah', amount: 0, type: 'emergency', note: '' },
-        { id: uid(), name: 'Dana Darurat Dollar', amount: 0, type: 'emergency', note: '' },
+        { id: uid(), name: 'Dana Darurat', amount: 0, type: 'emergency', note: '' },
+        { id: uid(), name: 'USD Cash', amount: 0, type: 'emergency', note: '' },
         { id: uid(), name: 'Invest ETF', amount: 0, type: 'investment', note: '' },
         { id: uid(), name: 'Invest Saham lokal', amount: 0, type: 'investment', note: '' }
       ];
@@ -2231,7 +2822,7 @@
           .map((it) => ({ id: uid(), name: it.name, amount: copyAmt ? it.amount : 0, note: '' }));
         allocations = last.allocations.map((it) => ({
           id: uid(),
-          name: it.name,
+          name: normalizeLegacyLabel(it.name),
           amount: copyAmt ? it.amount : 0,
           type: it.type,
           note: ''
@@ -2289,7 +2880,7 @@
 
         <div class="field">
           <label for="d-amount">Nominal (Rp) — otomatis memotong Sisa Kas</label>
-          <input id="d-amount" class="input-control tabular" type="text" inputmode="text" required
+          <input id="d-amount" class="input-control tabular" type="text" inputmode="numeric" required
             placeholder="Contoh: 25000 atau 15000+10000"
             value="${escapeHtml(initialAmount)}" />
           <div class="math-preview">
@@ -2534,6 +3125,9 @@
         }
         state.months = parsed.months;
         cleanLegacySeedNotes(state.months);
+        state.sim.customInitial = null;
+        state.sim.customMonthly = null;
+        state.sim.selectedYear = null;
         const curMonth = findCurrentCalendarMonth();
         state.selectedMonthId = (curMonth && curMonth.id) || state.months[state.months.length - 1].id;
         saveState();
@@ -2575,6 +3169,15 @@
       if (chartHit) {
         state.selectedChartIdx = Number(chartHit.dataset.chartIdx);
         renderOverview();
+        return;
+      }
+
+      // Compounding simulation chart year selection
+      const simHit = e.target.closest('[data-sim-year]');
+      if (simHit) {
+        const yr = Number(simHit.dataset.simYear);
+        state.sim.selectedYear = (yr === state.sim.years) ? null : yr;
+        updateSimOutputsDOM(computePortfolioSummary());
         return;
       }
 
@@ -2689,6 +3292,9 @@
           state.months = createSeedData();
           state.selectedMonthId = state.months[state.months.length - 1].id;
           state.selectedChartIdx = state.months.length - 1;
+          state.sim.customInitial = null;
+          state.sim.customMonthly = null;
+          state.sim.selectedYear = null;
           saveState();
           closeModal();
           renderAll();
