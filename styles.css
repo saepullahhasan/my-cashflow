@@ -640,22 +640,40 @@ button, input, select {
 }
 
 /* Growth Chart Card */
+.chart-card {
+  padding: 16px 18px 14px;
+}
+
 .chart-header {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 8px 16px;
   margin-bottom: 10px;
 }
 
 .chart-legend {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   font-size: 11.5px;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--ink-secondary);
+}
+
+.chart-step-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #F1F5F9;
+  border: 1px solid #E2E8F0;
+  color: #475569;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
 }
 
 .legend-item {
@@ -665,8 +683,8 @@ button, input, select {
 }
 
 .legend-dot {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
 }
 
@@ -675,42 +693,85 @@ button, input, select {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  background: var(--bg-blue-wash);
-  border: 1px solid var(--border-blue);
-  border-radius: var(--radius-sm);
-  padding: 8px 12px;
-  margin-bottom: 10px;
+  gap: 8px 16px;
+  background: linear-gradient(180deg, #F8FAFF 0%, #F1F6FE 100%);
+  border: 1px solid #DBEAFE;
+  border-radius: 10px;
+  padding: 7px 12px;
+  margin-bottom: 8px;
   font-size: 12px;
 }
 
+.chart-readout-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.chart-readout-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--blue-primary);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+}
+
 .chart-readout-month {
-  font-weight: 800;
-  color: var(--blue-deep);
+  font-weight: 700;
+  font-size: 12.5px;
+  color: #0F172A;
+  letter-spacing: -0.01em;
 }
 
 .chart-readout-metrics {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   color: var(--ink-secondary);
+}
+
+.chart-metric-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.chart-metric-lbl {
+  font-size: 11.5px;
+  color: #64748B;
+  font-weight: 500;
+}
+
+.chart-metric-sep {
+  width: 1px;
+  height: 12px;
+  background: #CBD5E1;
 }
 
 .chart-readout-metrics strong {
   color: var(--blue-primary);
-  font-weight: 800;
+  font-weight: 700;
+  font-size: 12.5px;
+}
+
+.chart-readout-metrics strong.is-soft {
+  color: #1E40AF;
 }
 
 .chart-wrap {
   width: 100%;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
+  overflow: hidden;
 }
 
 .chart-svg {
   width: 100%;
   height: auto;
   display: block;
+}
+
+.chart-hit:hover {
+  fill: rgba(37, 99, 235, 0.035);
 }
 
 /* Quick Month List in Overview */

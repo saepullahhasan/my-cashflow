@@ -13,6 +13,11 @@
     'JULI', 'AGUSTUS', 'SEPTEMBER', 'OKTOBER', 'NOVEMBER', 'DESEMBER'
   ];
 
+  const MONTH_SHORT_NAMES = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
+    'Jul', 'Ags', 'Sep', 'Okt', 'Nov', 'Des'
+  ];
+
   function uid() {
     return 'id_' + Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
   }
@@ -30,7 +35,7 @@
         year: curYear,
         month: curMonth,
         income: [
-          { id: 's1_inc_1', name: 'Gaji Bulanan', amount: 5000000, note: 'Data contoh — edit atau import JSON Anda' },
+          { id: 's1_inc_1', name: 'Gaji Bulanan', amount: 5000000, note: '' },
           { id: 's1_inc_2', name: 'Bonus', amount: 500000, note: '' },
           { id: 's1_inc_3', name: 'Side', amount: 0, note: '' }
         ],
@@ -196,6 +201,23 @@
   // Persistence & Helpers
   // ==========================================================================
 
+  const LEGACY_SEED_NOTE_RE = /^data\s+contoh\s*[—–-]+\s*edit\s+atau\s+import\s+json\s+anda\.?$/i;
+
+  function cleanLegacySeedNotes(months) {
+    let changed = false;
+    (months || []).forEach((m) => {
+      ['income', 'incomes', 'allocations', 'dailyExpenses'].forEach((key) => {
+        (Array.isArray(m[key]) ? m[key] : []).forEach((item) => {
+          if (item && typeof item.note === 'string' && LEGACY_SEED_NOTE_RE.test(item.note.trim())) {
+            item.note = '';
+            changed = true;
+          }
+        });
+      });
+    });
+    return changed;
+  }
+
   function loadState() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -203,6 +225,9 @@
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed.months) && parsed.months.length > 0) {
           state.months = parsed.months;
+          if (cleanLegacySeedNotes(state.months)) {
+            saveState();
+          }
           const curMonth = findCurrentCalendarMonth();
           state.selectedMonthId = (curMonth && curMonth.id) || parsed.selectedMonthId || state.months[state.months.length - 1].id;
           return;
@@ -421,10 +446,14 @@
       cumulative += monthlySaved;
       totalIncomeAll += met.totalIncome;
       totalExpenseAll += met.totalExpenses;
+      const rmy = resolveMonthYear(m);
+      const shortMon = MONTH_SHORT_NAMES[rmy.month - 1] || m.label.split(' ')[0].slice(0, 3);
       monthlySeries.push({
         id: m.id,
         label: m.label,
-        shortLabel: m.label.split(' ')[0].slice(0, 3) + ' ' + (m.label.split(' ')[1] || ''),
+        month: rmy.month,
+        year: rmy.year,
+        shortLabel: `${shortMon} ${rmy.year}`,
         deposit: monthlySaved,
         investedOnly: met.totalInvested,
         netCash: met.netCash,
@@ -502,35 +531,173 @@
   // SVG Charts
   // ==========================================================================
 
+  // Measure the real available width inside the chart card so SVG viewBox maps
+  // 1:1 to CSS pixels (keeps typography, bars & nodes crisp and proportional).
+  function getChartWidth(viewId) {
+    const view = document.getElementById(viewId);
+    let base = view && view.clientWidth ? view.clientWidth : 0;
+    if (!base) {
+      const activeView = document.querySelector('.view-section.active');
+      if (activeView && activeView.clientWidth) {
+        base = activeView.clientWidth;
+      }
+    }
+    if (!base) {
+      const mainEl = document.querySelector('.main-container');
+      if (mainEl && mainEl.clientWidth) {
+        const cs = window.getComputedStyle(mainEl);
+        const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+        base = mainEl.clientWidth - padX;
+      } else {
+        base = Math.min(1272, (window.innerWidth || 680) - 28);
+      }
+    }
+    // Subtract .chart-card horizontal padding (18px * 2) + 2px border
+    return Math.round(Math.max(272, Math.min(1236, base - 38)));
+  }
+
+  // Normalized axis label: Title-Case short ("Des 2026") or full ("Desember 2026")
+  function chartAxisLabel(s, full) {
+    const mIdx = (Number(s.month) || 0) - 1;
+    const yr = s.year || (String(s.label || '').trim().split(/\s+/)[1] || '');
+    if (mIdx >= 0 && mIdx < 12) {
+      if (full) {
+        const rawFull = MONTH_NAMES[mIdx];
+        const titleMon = rawFull.charAt(0) + rawFull.slice(1).toLowerCase();
+        return `${titleMon} ${yr}`.trim();
+      }
+      return `${MONTH_SHORT_NAMES[mIdx]} ${yr}`.trim();
+    }
+    const parts = String(s.label || '').trim().split(/\s+/);
+    const raw = parts[0] || '';
+    const mon = full
+      ? (raw.charAt(0).toUpperCase() + raw.slice(1).toLowerCase())
+      : (raw.charAt(0).toUpperCase() + raw.slice(1, 3).toLowerCase());
+    return `${mon} ${parts[1] || ''}`.trim();
+  }
+
+  // Adaptive multi-month interval (1, 2, 3, 4, 6, 12, 24 months) so labels and
+  // markers never collide even when the user records 9, 12, 24+ months.
+  function computeLabelPlan(n, slotPx, isWide, allowFullName) {
+    const minGap = isWide ? 126 : 64;
+    let step = 1;
+    if (n > 1 && slotPx < minGap) {
+      const rawStep = Math.max(2, Math.ceil(minGap / Math.max(1, slotPx)));
+      const niceSteps = [2, 3, 4, 6, 12, 24, 36];
+      step = niceSteps.find((v) => v >= rawStep) || rawStep;
+    }
+    const lastRegular = n > 0 ? Math.floor((n - 1) / step) * step : 0;
+    const includeLast = (n - 1 > lastRegular) && ((n - 1 - lastRegular) * slotPx >= minGap * 0.85);
+    const useFull = Boolean(allowFullName && isWide && n <= 4 && slotPx >= 170);
+
+    return {
+      step,
+      isShown: (i) => (i % step === 0) || (includeLast && i === n - 1),
+      text: (s) => chartAxisLabel(s, useFull)
+    };
+  }
+
+  function getChartStepForView(viewId, n) {
+    if (n <= 1) return 1;
+    const W = getChartWidth(viewId);
+    const isWide = W >= 680;
+    const padL = isWide ? 58 : 50;
+    const padR = 24;
+    const plotW = Math.max(120, W - padL - padR);
+    return computeLabelPlan(n, plotW / n, isWide, false).step;
+  }
+
+  function niceScale(maxVal, tickCount) {
+    const safeMax = Math.max(1000000, maxVal);
+    const rawStep = safeMax / tickCount;
+    const mag = Math.pow(10, Math.floor(Math.log10(rawStep)));
+    const norm = rawStep / mag;
+    const niceSteps = [1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
+    const niceNorm = niceSteps.find((v) => v >= norm) || 10;
+    const step = niceNorm * mag;
+    const ticks = [];
+    for (let i = 0; i <= tickCount; i++) ticks.push(step * i);
+    return { step, yMax: step * tickCount, ticks };
+  }
+
+  // Fritsch-Carlson monotone cubic spline (smooth fintech curve, zero overshoot)
+  function buildMonotonePath(pts) {
+    const n = pts.length;
+    if (!n) return '';
+    if (n === 1) return `M ${pts[0].x.toFixed(1)} ${pts[0].yCum.toFixed(1)}`;
+    if (n === 2) {
+      return `M ${pts[0].x.toFixed(1)} ${pts[0].yCum.toFixed(1)} L ${pts[1].x.toFixed(1)} ${pts[1].yCum.toFixed(1)}`;
+    }
+    const dx = [];
+    const dy = [];
+    const m = [];
+    for (let i = 0; i < n - 1; i++) {
+      dx[i] = Math.max(1e-6, pts[i + 1].x - pts[i].x);
+      dy[i] = pts[i + 1].yCum - pts[i].yCum;
+      m[i] = dy[i] / dx[i];
+    }
+    const tangents = new Array(n);
+    tangents[0] = m[0];
+    tangents[n - 1] = m[n - 2];
+    for (let i = 1; i < n - 1; i++) {
+      if (m[i - 1] * m[i] <= 0) {
+        tangents[i] = 0;
+      } else {
+        tangents[i] = (m[i - 1] + m[i]) / 2;
+      }
+    }
+    for (let i = 0; i < n - 1; i++) {
+      if (Math.abs(m[i]) < 1e-6) {
+        tangents[i] = 0;
+        tangents[i + 1] = 0;
+      } else {
+        const a = tangents[i] / m[i];
+        const b = tangents[i + 1] / m[i];
+        const h = Math.hypot(a, b);
+        if (h > 3) {
+          const t = 3 / h;
+          tangents[i] = t * a * m[i];
+          tangents[i + 1] = t * b * m[i];
+        }
+      }
+    }
+    let d = `M ${pts[0].x.toFixed(1)} ${pts[0].yCum.toFixed(1)}`;
+    for (let i = 0; i < n - 1; i++) {
+      const p0 = pts[i];
+      const p1 = pts[i + 1];
+      const seg = dx[i] / 3;
+      const cp1x = p0.x + seg;
+      const cp1y = p0.yCum + tangents[i] * seg;
+      const cp2x = p1.x - seg;
+      const cp2y = p1.yCum - tangents[i + 1] * seg;
+      d += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${p1.x.toFixed(1)} ${p1.yCum.toFixed(1)}`;
+    }
+    return d;
+  }
+
   function renderGrowthChartSVG(series, selectedIdx) {
     if (!series.length) {
       return '<div class="empty-state">Belum ada data bulan.</div>';
     }
 
-    const W = 680;
-    const H = 228;
-    const padL = 62;
-    const padR = 34;
-    const padT = 22;
-    const padB = 38;
-    const plotW = W - padL - padR;
+    const n = series.length;
+    const W = getChartWidth('view-overview');
+    const isWide = W >= 680;
+    const H = isWide ? 214 : 198;
+    const padL = isWide ? 58 : 50;
+    const padR = 24;
+    const padT = 14;
+    const padB = 30;
+    const plotW = Math.max(120, W - padL - padR);
     const plotH = H - padT - padB;
 
     const maxVal = Math.max(1000000, ...series.map((d) => Math.max(d.cumulative, d.deposit)));
-    // Nice step calculation
-    const rawStep = maxVal / 3;
-    const mag = Math.pow(10, Math.floor(Math.log10(rawStep)));
-    const niceStep = Math.ceil(rawStep / mag) * mag;
-    const yMax = niceStep * 3;
+    const { yMax, ticks } = niceScale(maxVal * 1.06, 4);
 
-    const ticks = [0, niceStep, niceStep * 2, yMax];
-
-    const getX = (i) => {
-      if (series.length === 1) return padL + plotW / 2;
-      const margin = Math.min(82, plotW * 0.16);
-      return padL + margin + (i / (series.length - 1)) * (plotW - margin * 2);
-    };
+    const slot = plotW / n;
+    const getX = (i) => padL + slot * i + slot / 2;
     const getY = (val) => padT + plotH - (Math.max(0, val) / yMax) * plotH;
+    const baseY = padT + plotH;
 
     const points = series.map((d, i) => ({
       ...d,
@@ -538,73 +705,106 @@
       x: getX(i),
       yCum: getY(d.cumulative),
       yDep: getY(d.deposit),
-      barH: Math.max(4, padT + plotH - getY(d.deposit))
+      barH: Math.max(2.5, baseY - getY(d.deposit))
     }));
 
-    const linePath = points.map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.yCum.toFixed(1)}`).join(' ');
+    const linePath = buildMonotonePath(points);
     const areaPath = points.length > 1
-      ? `${linePath} L ${points[points.length - 1].x.toFixed(1)} ${(padT + plotH).toFixed(1)} L ${points[0].x.toFixed(1)} ${(padT + plotH).toFixed(1)} Z`
+      ? `${linePath} L ${points[n - 1].x.toFixed(1)} ${baseY.toFixed(1)} L ${points[0].x.toFixed(1)} ${baseY.toFixed(1)} Z`
       : '';
 
-    const barW = Math.min(34, Math.max(18, plotW / (series.length * 4.2)));
+    const barW = Math.max(3.5, Math.min(isWide ? 18 : 14, slot * 0.34));
+    const barR = Math.min(4.5, barW / 2.4);
+    const plan = computeLabelPlan(n, slot, isWide, true);
+    const sel = points[selectedIdx] || null;
 
     return `
-      <svg class="chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Grafik Perkembangan Total Dana Investasi dan Tabungan">
+      <svg class="chart-svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Grafik Perkembangan Total Dana Investasi dan Tabungan">
         <defs>
           <linearGradient id="areaBlueGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#2563EB" stop-opacity="0.22"/>
-            <stop offset="100%" stop-color="#2563EB" stop-opacity="0.01"/>
+            <stop offset="0%" stop-color="#2563EB" stop-opacity="0.16"/>
+            <stop offset="65%" stop-color="#3B82F6" stop-opacity="0.04"/>
+            <stop offset="100%" stop-color="#3B82F6" stop-opacity="0"/>
           </linearGradient>
           <linearGradient id="barLightBlue" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#93C5FD" stop-opacity="0.88"/>
-            <stop offset="100%" stop-color="#DBEAFE" stop-opacity="0.72"/>
+            <stop offset="0%" stop-color="#BFDBFE" stop-opacity="0.9"/>
+            <stop offset="100%" stop-color="#EFF6FF" stop-opacity="0.55"/>
+          </linearGradient>
+          <linearGradient id="barActiveBlue" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#3B82F6" stop-opacity="0.95"/>
+            <stop offset="100%" stop-color="#93C5FD" stop-opacity="0.75"/>
           </linearGradient>
         </defs>
 
-        <!-- Gridlines & Y Labels -->
+        <!-- Minimalist Gridlines & Y Labels -->
         ${ticks.map((t) => {
           const y = getY(t);
           return `
             <line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}"
-              stroke="#E2E8F0" stroke-width="1" stroke-dasharray="${t === 0 ? '0' : '4 4'}"/>
-            <text x="${padL - 10}" y="${(y + 4).toFixed(1)}" text-anchor="end"
-              fill="#64748B" font-size="11.5" font-weight="600">${escapeHtml(formatRpCompact(t))}</text>
+              stroke="${t === 0 ? '#E2E8F0' : '#F1F5F9'}" stroke-width="1"/>
+            <text x="${padL - 10}" y="${(y + 3.5).toFixed(1)}" text-anchor="end"
+              fill="#94A3B8" font-size="10.5" font-weight="500">${escapeHtml(formatRpCompact(t))}</text>
           `;
         }).join('')}
 
-        <!-- Area Fill -->
+        <!-- Active Column Guide -->
+        ${sel ? `
+          <rect x="${(sel.x - Math.min(slot * 0.46, 22)).toFixed(1)}" y="${padT}"
+            width="${(Math.min(slot * 0.46, 22) * 2).toFixed(1)}" height="${plotH.toFixed(1)}"
+            rx="6" fill="#EFF6FF" fill-opacity="0.55"/>
+          <line x1="${sel.x.toFixed(1)}" y1="${padT}" x2="${sel.x.toFixed(1)}" y2="${baseY.toFixed(1)}"
+            stroke="#93C5FD" stroke-width="1" stroke-dasharray="3 3"/>
+        ` : ''}
+
+        <!-- Smooth Gradient Area Fill -->
         ${areaPath ? `<path d="${areaPath}" fill="url(#areaBlueGrad)"/>` : ''}
 
         <!-- Monthly Deposit Bars -->
         ${points.map((p) => {
           const isSel = p.i === selectedIdx;
           return `
-            <rect x="${(p.x - barW / 2).toFixed(1)}" y="${p.yDep.toFixed(1)}"
-              width="${barW.toFixed(1)}" height="${p.barH.toFixed(1)}" rx="6"
-              fill="${isSel ? '#60A5FA' : 'url(#barLightBlue)'}"
-              class="chart-hit" data-chart-idx="${p.i}" style="cursor:pointer"/>
+            <rect x="${(p.x - barW / 2).toFixed(1)}" y="${(baseY - p.barH).toFixed(1)}"
+              width="${barW.toFixed(1)}" height="${p.barH.toFixed(1)}" rx="${barR.toFixed(1)}"
+              fill="${isSel ? 'url(#barActiveBlue)' : 'url(#barLightBlue)'}"/>
           `;
         }).join('')}
 
-        <!-- Cumulative Line -->
+        <!-- Smooth Cumulative Growth Curve -->
         ${points.length > 1
-          ? `<path d="${linePath}" fill="none" stroke="#2563EB" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>`
+          ? `<path d="${linePath}" fill="none" stroke="#2563EB" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>`
           : ''}
 
-        <!-- Data Nodes & X Labels -->
+        <!-- Data Nodes (aligned to adaptive interval + selected point) -->
         ${points.map((p) => {
           const isSel = p.i === selectedIdx;
-          const xLabel = series.length > 4 ? p.shortLabel : p.label;
+          const showNode = isSel || plan.isShown(p.i);
+          if (!showNode) return '';
           return `
-            <g class="chart-hit" data-chart-idx="${p.i}" style="cursor:pointer">
-              ${isSel ? `<circle cx="${p.x.toFixed(1)}" cy="${p.yCum.toFixed(1)}" r="10" fill="#2563EB" fill-opacity="0.16"/>` : ''}
-              <circle cx="${p.x.toFixed(1)}" cy="${p.yCum.toFixed(1)}" r="${isSel ? 6 : 4.8}"
-                fill="#FFFFFF" stroke="#2563EB" stroke-width="${isSel ? 3 : 2.5}"/>
-              <text x="${p.x.toFixed(1)}" y="${H - 12}" text-anchor="middle"
-                fill="${isSel ? '#1D4ED8' : '#475569'}" font-size="11.5" font-weight="${isSel ? '800' : '700'}">${escapeHtml(xLabel)}</text>
-            </g>
+            ${isSel ? `<circle cx="${p.x.toFixed(1)}" cy="${p.yCum.toFixed(1)}" r="8" fill="#2563EB" fill-opacity="0.14"/>` : ''}
+            <circle cx="${p.x.toFixed(1)}" cy="${p.yCum.toFixed(1)}" r="${isSel ? 4.5 : 3.2}"
+              fill="${isSel ? '#2563EB' : '#FFFFFF'}" stroke="${isSel ? '#FFFFFF' : '#2563EB'}" stroke-width="${isSel ? 2 : 1.8}"/>
           `;
         }).join('')}
+
+        <!-- Adaptive X-Axis Ticks & Labels -->
+        ${points.map((p) => {
+          if (!plan.isShown(p.i)) return '';
+          const isSel = p.i === selectedIdx;
+          return `
+            <line x1="${p.x.toFixed(1)}" y1="${baseY.toFixed(1)}" x2="${p.x.toFixed(1)}" y2="${(baseY + 4).toFixed(1)}"
+              stroke="${isSel ? '#3B82F6' : '#CBD5E1'}" stroke-width="1"/>
+            <text x="${p.x.toFixed(1)}" y="${H - 8}" text-anchor="middle"
+              fill="${isSel ? '#1D4ED8' : '#64748B'}" font-size="11" font-weight="${isSel ? '700' : '500'}">${escapeHtml(plan.text(p))}</text>
+          `;
+        }).join('')}
+
+        <!-- Interactive Full-Height Hit Columns -->
+        ${points.map((p) => `
+          <rect class="chart-hit" data-chart-idx="${p.i}" x="${(p.x - slot / 2).toFixed(1)}" y="${padT}"
+            width="${slot.toFixed(1)}" height="${(H - padT).toFixed(1)}" fill="transparent" style="cursor:pointer">
+            <title>${escapeHtml(chartAxisLabel(p, true))} — Akumulasi ${escapeHtml(formatRp(p.cumulative))} | Setoran ${escapeHtml(formatRp(p.deposit))}</title>
+          </rect>
+        `).join('')}
       </svg>
     `;
   }
@@ -681,33 +881,36 @@
 
   function renderMonthlyComparisonSVG(series) {
     if (!series.length) return '';
-    const W = 640;
-    const H = 220;
-    const padL = 56;
-    const padR = 20;
-    const padT = 18;
-    const padB = 36;
-    const plotW = W - padL - padR;
+    const n = series.length;
+    const W = getChartWidth('view-analytics');
+    const isWide = W >= 680;
+    const H = isWide ? 210 : 196;
+    const padL = isWide ? 58 : 50;
+    const padR = 24;
+    const padT = 14;
+    const padB = 30;
+    const plotW = Math.max(120, W - padL - padR);
     const plotH = H - padT - padB;
 
     const maxVal = Math.max(1000000, ...series.map((s) => Math.max(s.income, s.expenses, s.investedOnly)));
-    const step = Math.ceil((maxVal / 3) / 1000000) * 1000000;
-    const yMax = step * 3;
-    const ticks = [0, step, step * 2, yMax];
+    const { yMax, ticks } = niceScale(maxVal * 1.06, 4);
     const getY = (v) => padT + plotH - (Math.max(0, v) / yMax) * plotH;
+    const baseY = padT + plotH;
 
-    const groupW = plotW / series.length;
-    const barW = Math.min(24, Math.max(12, groupW * 0.22));
-    const barGap = 5;
+    const groupW = plotW / n;
+    const barGap = Math.max(1, Math.min(3.5, groupW * 0.04));
+    const barW = Math.max(2.5, Math.min(isWide ? 15 : 12, (groupW * 0.64 - barGap * 2) / 3));
+    const barR = Math.min(3.5, barW / 2.4);
+    const plan = computeLabelPlan(n, groupW, isWide, false);
 
     return `
-      <svg class="chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Perbandingan Income, Pengeluaran dan Investasi per Bulan">
+      <svg class="chart-svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Perbandingan Income, Pengeluaran dan Investasi per Bulan">
         ${ticks.map((t) => {
           const y = getY(t);
           return `
             <line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}"
-              stroke="#E2E8F0" stroke-width="1" stroke-dasharray="${t === 0 ? '0' : '4 4'}"/>
-            <text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="#64748B" font-size="11" font-weight="600">${escapeHtml(formatRpCompact(t))}</text>
+              stroke="${t === 0 ? '#E2E8F0' : '#F1F5F9'}" stroke-width="1"/>
+            <text x="${padL - 10}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" fill="#94A3B8" font-size="10.5" font-weight="500">${escapeHtml(formatRpCompact(t))}</text>
           `;
         }).join('')}
 
@@ -716,18 +919,24 @@
           const totalGroupW = barW * 3 + barGap * 2;
           const x0 = cx - totalGroupW / 2;
           const bars = [
-            { val: s.income, color: '#94A3B8' },
-            { val: s.expenses, color: '#475569' },
+            { val: s.income, color: '#CBD5E1' },
+            { val: s.expenses, color: '#64748B' },
             { val: s.investedOnly, color: '#2563EB' }
           ];
           return `
-            ${bars.map((b, bi) => {
-              const bx = x0 + bi * (barW + barGap);
-              const by = getY(b.val);
-              const bh = Math.max(3, padT + plotH - by);
-              return `<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="5" fill="${b.color}"/>`;
-            }).join('')}
-            <text x="${cx.toFixed(1)}" y="${H - 12}" text-anchor="middle" fill="#475569" font-size="11.5" font-weight="700">${escapeHtml(s.shortLabel)}</text>
+            <g>
+              <title>${escapeHtml(chartAxisLabel(s, true))} — Income ${escapeHtml(formatRp(s.income))} | Pengeluaran ${escapeHtml(formatRp(s.expenses))} | Investasi ${escapeHtml(formatRp(s.investedOnly))}</title>
+              ${bars.map((b, bi) => {
+                const bx = x0 + bi * (barW + barGap);
+                const by = getY(b.val);
+                const bh = Math.max(2, baseY - by);
+                return `<rect x="${bx.toFixed(1)}" y="${(baseY - bh).toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="${barR.toFixed(1)}" fill="${b.color}"/>`;
+              }).join('')}
+            </g>
+            ${plan.isShown(i) ? `
+              <line x1="${cx.toFixed(1)}" y1="${baseY.toFixed(1)}" x2="${cx.toFixed(1)}" y2="${(baseY + 4).toFixed(1)}" stroke="#CBD5E1" stroke-width="1"/>
+              <text x="${cx.toFixed(1)}" y="${H - 8}" text-anchor="middle" fill="#64748B" font-size="11" font-weight="500">${escapeHtml(plan.text(s))}</text>
+            ` : ''}
           `;
         }).join('')}
       </svg>
@@ -744,11 +953,6 @@
       eyebrow.textContent = `PERENCANAAN KEUANGAN PRIBADI • ${state.months.length} BULAN TERCATAT`;
     }
   }
-
-  const MONTH_SHORT_NAMES = [
-    'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
-    'Jul', 'Ags', 'Sep', 'Okt', 'Nov', 'Des'
-  ];
 
   function computeCurrentMonthDailyExpenses() {
     const now = new Date();
@@ -866,13 +1070,17 @@
         </section>
 
         <!-- Growth Combo Chart -->
-        <section class="card">
+        <section class="card chart-card">
           <div class="chart-header">
             <h2 class="section-title">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2563EB" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>
               Grafik Perkembangan Total Dana Investasi &amp; Tabungan
             </h2>
             <div class="chart-legend">
+              ${(() => {
+                const st = getChartStepForView('view-overview', series.length);
+                return st > 1 ? `<span class="chart-step-chip">Interval ${st} bln</span>` : '';
+              })()}
               <span class="legend-item"><span class="legend-dot" style="background:#2563EB"></span>Akumulasi Total</span>
               <span class="legend-item"><span class="legend-dot" style="background:#93C5FD"></span>Setoran Bulanan</span>
             </div>
@@ -880,10 +1088,14 @@
 
           ${activePoint ? `
             <div class="chart-readout">
-              <span class="chart-readout-month">${escapeHtml(activePoint.label)}</span>
+              <div class="chart-readout-left">
+                <span class="chart-readout-dot"></span>
+                <span class="chart-readout-month">${escapeHtml(chartAxisLabel(activePoint, true))}</span>
+              </div>
               <div class="chart-readout-metrics tabular">
-                <span>Akumulasi: <strong>${escapeHtml(formatRp(activePoint.cumulative))}</strong></span>
-                <span>Setoran: <strong>${escapeHtml(formatRp(activePoint.deposit))}</strong></span>
+                <span class="chart-metric-item"><span class="chart-metric-lbl">Akumulasi</span><strong>${escapeHtml(formatRp(activePoint.cumulative))}</strong></span>
+                <span class="chart-metric-sep" aria-hidden="true"></span>
+                <span class="chart-metric-item"><span class="chart-metric-lbl">Setoran</span><strong class="is-soft">${escapeHtml(formatRp(activePoint.deposit))}</strong></span>
               </div>
             </div>
           ` : ''}
@@ -1347,12 +1559,16 @@
           </div>
         </div>
 
-        <section class="card">
+        <section class="card chart-card">
           <div class="chart-header">
             <h2 class="section-title">Perbandingan Income, Pengeluaran &amp; Investasi</h2>
             <div class="chart-legend">
-              <span class="legend-item"><span class="legend-dot" style="background:#94A3B8"></span>Income</span>
-              <span class="legend-item"><span class="legend-dot" style="background:#475569"></span>Pengeluaran</span>
+              ${(() => {
+                const st = getChartStepForView('view-analytics', summary.monthlySeries.length);
+                return st > 1 ? `<span class="chart-step-chip">Interval ${st} bln</span>` : '';
+              })()}
+              <span class="legend-item"><span class="legend-dot" style="background:#CBD5E1"></span>Income</span>
+              <span class="legend-item"><span class="legend-dot" style="background:#64748B"></span>Pengeluaran</span>
               <span class="legend-item"><span class="legend-dot" style="background:#2563EB"></span>Investasi</span>
             </div>
           </div>
@@ -2317,6 +2533,7 @@
           throw new Error('Struktur JSON tidak sesuai');
         }
         state.months = parsed.months;
+        cleanLegacySeedNotes(state.months);
         const curMonth = findCurrentCalendarMonth();
         state.selectedMonthId = (curMonth && curMonth.id) || state.months[state.months.length - 1].id;
         saveState();
@@ -2492,8 +2709,17 @@
       if (e.key === 'Escape') closeModal();
     });
 
+    let resizeTimer = null;
+    let lastResizeW = window.innerWidth;
     window.addEventListener('resize', () => {
       if (state.activeTab === 'cashflow') renderCashflow();
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => {
+        if (Math.abs(window.innerWidth - lastResizeW) < 8) return;
+        lastResizeW = window.innerWidth;
+        if (state.activeTab === 'overview') renderOverview();
+        else if (state.activeTab === 'analytics') renderAnalytics();
+      }, 160);
     });
 
     window.addEventListener('online', () => {
