@@ -511,6 +511,54 @@
     return null;
   }
 
+  async function fetchIdxBatchTradingView(codes) {
+    const cleanCodes = Array.from(new Set(
+      (codes || [])
+        .map((c) => String(c || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, ''))
+        .filter((c) => c.length >= 2)
+    ));
+    if (!cleanCodes.length) return {};
+
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 8000) : null;
+    try {
+      const payload = JSON.stringify({
+        symbols: { tickers: cleanCodes.map((c) => `IDX:${c}`) },
+        columns: ['close', 'name']
+      });
+      const res = await fetch('https://scanner.tradingview.com/indonesia/scan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+        body: payload,
+        ...(controller ? { signal: controller.signal } : {})
+      });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data = await res.json();
+      const rows = data && Array.isArray(data.data) ? data.data : [];
+      const out = {};
+      const nowIso = new Date().toISOString();
+      rows.forEach((row) => {
+        const sym = String((row && row.s) || '').toUpperCase();
+        const code = sym.startsWith('IDX:') ? sym.slice(4) : sym;
+        const price = row && Array.isArray(row.d) ? Number(row.d[0]) : NaN;
+        if (code && isFinite(price) && price > 0) {
+          const rounded = Math.round(price);
+          out[code] = rounded;
+          idxMarket.prices[code] = { priceIdr: rounded, updatedAt: nowIso, source: 'TradingView IDX' };
+        }
+      });
+      if (Object.keys(out).length > 0) {
+        idxMarket.updatedAt = nowIso;
+        idxMarket.source = 'TradingView IDX';
+        idxMarket.error = null;
+        saveIdxPriceCache();
+      }
+      return out;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
   async function fetchIdxStockPrice(ticker, force = false) {
     const code = String(ticker || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (!code || code.length < 2) return null;
@@ -522,46 +570,30 @@
     }
     if (!isOnline()) return cached ? cached.priceIdr : null;
 
-    const yahooUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(code + '.JK')}?interval=1d&range=1d`;
-    const providers = [
-      {
-        name: 'Yahoo Finance',
-        load: async () => {
-          const d = await fetchJsonTimeout(`https://api.allorigins.win/raw?url=${encodeURIComponent(yahooUrl)}`, 8000);
-          return extractYahooChartPrice(d);
-        }
-      },
-      {
-        name: 'Yahoo Finance',
-        load: async () => {
-          const d = await fetchJsonTimeout(`https://corsproxy.io/?${encodeURIComponent(yahooUrl)}`, 8000);
-          return extractYahooChartPrice(d);
-        }
-      },
-      {
-        name: 'Yahoo Finance',
-        load: async () => {
-          const d = await fetchJsonTimeout(yahooUrl, 7000);
-          return extractYahooChartPrice(d);
-        }
-      }
-    ];
+    // Primary: TradingView Indonesia Scanner (direct CORS-friendly, fast, reliable)
+    try {
+      const tvMap = await fetchIdxBatchTradingView([code]);
+      if (tvMap[code] && tvMap[code] > 0) return tvMap[code];
+    } catch (err) {
+      // fallback to Yahoo Finance below
+    }
 
-    for (const p of providers) {
-      try {
-        const price = await p.load();
-        if (price && isFinite(price) && price > 0) {
-          const nowIso = new Date().toISOString();
-          idxMarket.prices[code] = { priceIdr: Math.round(price), updatedAt: nowIso, source: p.name };
-          idxMarket.updatedAt = nowIso;
-          idxMarket.source = p.name;
-          idxMarket.error = null;
-          saveIdxPriceCache();
-          return Math.round(price);
-        }
-      } catch (err) {
-        // try next fallback provider
+    // Secondary fallback: Yahoo Finance .JK
+    try {
+      const yahooUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(code + '.JK')}?interval=1d&range=1d`;
+      const d = await fetchJsonTimeout(yahooUrl, 7000);
+      const price = extractYahooChartPrice(d);
+      if (price && isFinite(price) && price > 0) {
+        const nowIso = new Date().toISOString();
+        idxMarket.prices[code] = { priceIdr: Math.round(price), updatedAt: nowIso, source: 'Yahoo Finance' };
+        idxMarket.updatedAt = nowIso;
+        idxMarket.source = 'Yahoo Finance';
+        idxMarket.error = null;
+        saveIdxPriceCache();
+        return Math.round(price);
       }
+    } catch (err) {
+      // ignore fallback error
     }
 
     return cached ? cached.priceIdr : null;
@@ -594,18 +626,43 @@
       return { updated: 0, total: tickers.length };
     }
 
+    const toFetch = force
+      ? tickers
+      : tickers.filter((code) => {
+        const c = idxMarket.prices[code];
+        if (!c || !c.priceIdr || !c.updatedAt) return true;
+        const age = Date.now() - new Date(c.updatedAt).getTime();
+        return !isFinite(age) || age >= IDX_PRICE_TTL_MS;
+      });
+    if (!toFetch.length) return { updated: tickers.length, total: tickers.length };
+
     idxMarket.loading = true;
     idxMarket.error = null;
     hooks.onMarketPriceChange();
 
     let updated = 0;
     try {
-      const results = await Promise.allSettled(
-        tickers.map((code) => fetchIdxStockPrice(code, force))
-      );
-      results.forEach((r) => {
-        if (r.status === 'fulfilled' && r.value && r.value > 0) updated += 1;
+      let tvMap = {};
+      try {
+        tvMap = await fetchIdxBatchTradingView(toFetch);
+      } catch (err) {
+        tvMap = {};
+      }
+
+      const missing = [];
+      toFetch.forEach((code) => {
+        if (tvMap[code] && tvMap[code] > 0) updated += 1;
+        else missing.push(code);
       });
+
+      if (missing.length > 0) {
+        const results = await Promise.allSettled(
+          missing.map((code) => fetchIdxStockPrice(code, force))
+        );
+        results.forEach((r) => {
+          if (r.status === 'fulfilled' && r.value && r.value > 0) updated += 1;
+        });
+      }
     } finally {
       idxMarket.loading = false;
       if (updated === 0) {
