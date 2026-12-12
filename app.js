@@ -1105,7 +1105,7 @@
             <line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}"
               stroke="${t === 0 ? '#E2E8F0' : '#F1F5F9'}" stroke-width="1"/>
             <text x="${padL - 10}" y="${(y + 3.5).toFixed(1)}" text-anchor="end"
-              fill="#94A3B8" font-size="10.5" font-weight="500">${escapeHtml(state.hideBalance ? '••••' : formatRpCompact(t))}</text>
+              fill="#94A3B8" font-size="10.5" font-weight="500">${escapeHtml(formatRpCompact(t))}</text>
           `;
         }).join('')}
 
@@ -1161,7 +1161,7 @@
           return `
             <rect class="chart-hit chart-hit-emerald" data-sim-year="${c.year}" x="${hx.toFixed(1)}" y="${padT}"
               width="${Math.max(8, hw).toFixed(1)}" height="${(H - padT).toFixed(1)}" fill="transparent" style="cursor:pointer">
-              <title>Tahun ke-${c.year} — Nilai Aset ${escapeHtml(maskOverviewMoney(formatRp(c.asset)))} | Modal ${escapeHtml(maskOverviewMoney(formatRp(c.principal)))} | Profit ${escapeHtml(maskOverviewMoney('+' + formatRp(c.profit)))}</title>
+              <title>Tahun ke-${c.year} — Nilai Aset ${escapeHtml(formatRp(c.asset))} | Modal ${escapeHtml(formatRp(c.principal))} | Profit ${escapeHtml('+' + formatRp(c.profit))}</title>
             </rect>
           `;
         }).join('')}
@@ -1471,11 +1471,11 @@
         <span class="chart-readout-month">Tahun ke-${pt.year}</span>
       </div>
       <div class="chart-readout-metrics tabular">
-        <span class="chart-metric-item"><span class="chart-metric-lbl">Modal</span><strong class="is-blue-slate">${escapeHtml(maskOverviewMoney(formatRp(pt.principal)))}</strong></span>
+        <span class="chart-metric-item"><span class="chart-metric-lbl">Modal</span><strong class="is-blue-slate">${escapeHtml(formatRp(pt.principal))}</strong></span>
         <span class="chart-metric-sep" aria-hidden="true"></span>
-        <span class="chart-metric-item"><span class="chart-metric-lbl">Profit</span><strong class="is-emerald">${escapeHtml(maskOverviewMoney('+' + formatRp(pt.profit)))}</strong></span>
+        <span class="chart-metric-item"><span class="chart-metric-lbl">Profit</span><strong class="is-emerald">${escapeHtml('+' + formatRp(pt.profit))}</strong></span>
         <span class="chart-metric-sep" aria-hidden="true"></span>
-        <span class="chart-metric-item"><span class="chart-metric-lbl">Nilai Aset</span><strong class="is-emerald-deep">${escapeHtml(maskOverviewMoney(formatRp(pt.asset)))}</strong></span>
+        <span class="chart-metric-item"><span class="chart-metric-lbl">Nilai Aset</span><strong class="is-emerald-deep">${escapeHtml(formatRp(pt.asset))}</strong></span>
       </div>
     `;
   }
@@ -1499,7 +1499,7 @@
     const elReset = document.getElementById('sim-reset-btn');
 
     if (elPrincipal) {
-      const pFmt = maskOverviewMoney(formatRp(proj.totalPrincipal));
+      const pFmt = formatRp(proj.totalPrincipal);
       elPrincipal.textContent = pFmt;
       elPrincipal.classList.toggle('is-long', pFmt.length >= 16);
     }
@@ -1507,7 +1507,7 @@
       elPrincipalSub.textContent = `Modal awal + ${simParams.years * 12}x setoran`;
     }
     if (elProfit) {
-      const prFmt = maskOverviewMoney('+' + formatRp(proj.totalProfit));
+      const prFmt = '+' + formatRp(proj.totalProfit);
       elProfit.textContent = prFmt;
       elProfit.classList.toggle('is-long', prFmt.length >= 16);
     }
@@ -1515,7 +1515,7 @@
       elProfitPct.textContent = `+${formatPct(proj.profitRatio)} imbal hasil`;
     }
     if (elFinal) {
-      const fFmt = maskOverviewMoney(formatRp(proj.totalAsset));
+      const fFmt = formatRp(proj.totalAsset);
       elFinal.textContent = fFmt;
       elFinal.classList.toggle('is-long', fFmt.length >= 16);
     }
@@ -1661,8 +1661,8 @@
         state.sim.customMonthly = null;
         state.sim.selectedYear = null;
         const defs = getDefaultSimParams(summary);
-        initialInput.value = state.hideBalance ? '••••••••' : defs.initial.toLocaleString('id-ID');
-        monthlyInput.value = state.hideBalance ? '••••••••' : defs.monthly.toLocaleString('id-ID');
+        initialInput.value = defs.initial.toLocaleString('id-ID');
+        monthlyInput.value = defs.monthly.toLocaleString('id-ID');
         yearsInput.value = '10';
         yearsRange.value = '10';
         cagrInput.value = '10';
@@ -1734,9 +1734,9 @@
       : simParams.cagr.toFixed(1).replace('.', ',');
     const multDisplay = simProj.multiple >= 1.05 ? ` • ${simProj.multiple.toFixed(1).replace('.', ',')}x modal` : '';
 
-    const pFmt = maskOverviewMoney(formatRp(simProj.totalPrincipal));
-    const prFmt = maskOverviewMoney('+' + formatRp(simProj.totalProfit));
-    const fFmt = maskOverviewMoney(formatRp(simProj.totalAsset));
+    const pFmt = formatRp(simProj.totalPrincipal);
+    const prFmt = '+' + formatRp(simProj.totalProfit);
+    const fFmt = formatRp(simProj.totalAsset);
     const eyeIconSvg = state.hideBalance
       ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>'
       : '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
@@ -1888,7 +1888,7 @@
               <div class="sim-money-field">
                 <span class="sim-money-prefix">Rp</span>
                 <input id="sim-initial-input" class="sim-money-input tabular" type="text" inputmode="numeric"
-                  value="${escapeHtml(state.hideBalance ? '••••••••' : simParams.initial.toLocaleString('id-ID'))}" ${state.hideBalance ? 'disabled' : ''} aria-label="Modal Awal Rupiah" />
+                  value="${escapeHtml(simParams.initial.toLocaleString('id-ID'))}" aria-label="Modal Awal Rupiah" />
               </div>
               <span class="sim-control-hint">Otomatis dari total dana saat ini</span>
             </div>
@@ -1898,7 +1898,7 @@
               <div class="sim-money-field">
                 <span class="sim-money-prefix">Rp</span>
                 <input id="sim-monthly-input" class="sim-money-input tabular" type="text" inputmode="numeric"
-                  value="${escapeHtml(state.hideBalance ? '••••••••' : simParams.monthly.toLocaleString('id-ID'))}" ${state.hideBalance ? 'disabled' : ''} aria-label="Setoran Bulanan Rupiah" />
+                  value="${escapeHtml(simParams.monthly.toLocaleString('id-ID'))}" aria-label="Setoran Bulanan Rupiah" />
               </div>
               <span class="sim-control-hint">Dari setoran rutin bulanan</span>
             </div>
