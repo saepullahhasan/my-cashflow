@@ -4717,7 +4717,214 @@ button, input, select {
   .ad-summary-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
+  .ad-summary-grid.is-btc-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
   .ad-stat-box.is-wide {
     grid-column: auto;
   }
 }
+
+/* BTC Pattern Refinements (Saldo Tersedia, Live Price, Max Button, Home P/L) */
+.ad-btc-live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-blue);
+  background: #FFFFFF;
+  color: var(--blue-dark);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: var(--shadow-xs);
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.ad-btc-live-pill:hover {
+  background: var(--bg-blue-wash);
+  border-color: var(--blue-bright);
+}
+
+.ad-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #10B981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2);
+  flex-shrink: 0;
+}
+
+.ad-live-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-full);
+  background: #ECFDF5;
+  color: #047857;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
+.ad-stat-box.is-rdn {
+  background: linear-gradient(135deg, #EFF6FF 0%, #FFFFFF 100%);
+  border-color: var(--border-blue);
+}
+
+.ad-stat-val.is-blue {
+  color: var(--blue-primary);
+}
+
+.ad-holding-id-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.ad-section-bar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.ad-btn-refresh-sm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--ink-secondary);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.ad-btn-refresh-sm:hover {
+  border-color: var(--border-blue);
+  background: var(--bg-blue-wash);
+  color: var(--blue-primary);
+}
+
+.ad-type-switch.is-two-col {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.ad-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ad-avail-hint {
+  font-size: 11px;
+  color: var(--ink-tertiary);
+}
+
+.ad-avail-hint strong {
+  color: var(--blue-primary);
+  font-weight: 700;
+}
+
+.ad-input-with-max {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.ad-max-btn {
+  padding: 0 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-blue);
+  background: var(--bg-blue-wash);
+  color: var(--blue-primary);
+  font-size: 12.5px;
+  font-weight: 800;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.ad-max-btn:hover:not(:disabled) {
+  background: var(--blue-primary);
+  color: #FFFFFF;
+}
+
+.ad-max-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ad-use-live-btn {
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--blue-primary);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.ad-dest-switch {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+  background: #F1F5F9;
+  padding: 4px;
+  border-radius: 12px;
+}
+
+.ad-dest-btn {
+  border: none;
+  background: transparent;
+  padding: 8px 6px;
+  border-radius: 9px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-secondary);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.ad-dest-btn.active {
+  background: #FFFFFF;
+  color: var(--blue-primary);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
+}
+
+.ad-dest-pill {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: var(--radius-full);
+  background: #ECFDF5;
+  color: #047857;
+}
+
+/* Home Instrument Card P/L Sub-Indicator (BTC Realtime) */
+.instrument-pl-sub {
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.instrument-pl-sub.is-pos {
+  color: #059669;
+}
+
+.instrument-pl-sub.is-neg {
+  color: #DC2626;
+}
+
+.instrument-pl-sub.is-flat {
+  color: #64748B;
+}
+

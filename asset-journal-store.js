@@ -146,6 +146,9 @@
   };
 
   const SUPPORTED_ASSET_NAMES = Object.keys(ASSET_CONFIGS);
+  const BTC_PRICE_STORAGE_KEY = 'my_cashflow_btc_price_v1';
+  const BTC_PRICE_TTL_MS = 2 * 60 * 1000;
+  const SELL_TO_CASH_TAG = '[SISA_KAS]';
 
   // Internal runtime state
   let entries = [];
@@ -155,14 +158,158 @@
   let lastLocalPushAt = 0;
   let remotePullTimer = null;
   let syncBusy = false;
+  let btcRefreshTimer = null;
+
+  const btcMarket = {
+    priceIdr: null,
+    updatedAt: null,
+    source: null,
+    loading: false,
+    error: null
+  };
 
   // Callbacks wired from app.js
   let hooks = {
     getSupabase: () => null,
     getUser: () => null,
+    getAssetAllocation: () => 0,
     onChange: () => {},
+    onMarketPriceChange: () => {},
     onToast: () => {}
   };
+
+  function isSellToCash(tx) {
+    return Boolean(tx && tx.action_type === 'sell' && String(tx.note || '').includes(SELL_TO_CASH_TAG));
+  }
+
+  function stripInternalTags(note) {
+    return String(note || '').replace(/\[SISA_KAS\]\s*/g, '').trim();
+  }
+
+  function attachSellDestinationTag(note, destination) {
+    const clean = stripInternalTags(note);
+    if (destination === 'cash') {
+      return clean ? `${SELL_TO_CASH_TAG} ${clean}` : SELL_TO_CASH_TAG;
+    }
+    return clean;
+  }
+
+  function loadBtcPriceCache() {
+    try {
+      const raw = localStorage.getItem(BTC_PRICE_STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed.priceIdr === 'number' && parsed.priceIdr > 0) {
+        btcMarket.priceIdr = parsed.priceIdr;
+        btcMarket.updatedAt = parsed.updatedAt || null;
+        btcMarket.source = parsed.source || null;
+      }
+    } catch (err) {}
+  }
+
+  function saveBtcPriceCache(priceIdr, source) {
+    btcMarket.priceIdr = Math.round(priceIdr);
+    btcMarket.updatedAt = new Date().toISOString();
+    btcMarket.source = source || 'Market';
+    btcMarket.error = null;
+    try {
+      localStorage.setItem(BTC_PRICE_STORAGE_KEY, JSON.stringify({
+        priceIdr: btcMarket.priceIdr,
+        updatedAt: btcMarket.updatedAt,
+        source: btcMarket.source
+      }));
+    } catch (err) {}
+  }
+
+  async function fetchJsonTimeout(url, timeoutMs = 8000) {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    try {
+      const res = await fetch(url, controller ? { signal: controller.signal } : undefined);
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return await res.json();
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  async function fetchBtcIdrPrice(force = false) {
+    if (btcMarket.loading) return btcMarket.priceIdr;
+    if (!force && btcMarket.priceIdr && btcMarket.updatedAt) {
+      const age = Date.now() - new Date(btcMarket.updatedAt).getTime();
+      if (isFinite(age) && age < BTC_PRICE_TTL_MS) return btcMarket.priceIdr;
+    }
+    if (!isOnline()) {
+      btcMarket.error = 'Offline';
+      return btcMarket.priceIdr;
+    }
+
+    btcMarket.loading = true;
+    btcMarket.error = null;
+    hooks.onMarketPriceChange();
+
+    const providers = [
+      {
+        name: 'Indodax',
+        load: async () => {
+          const d = await fetchJsonTimeout('https://indodax.com/api/ticker/btcidr', 8000);
+          return Number(d && d.ticker && d.ticker.last);
+        }
+      },
+      {
+        name: 'CoinGecko',
+        load: async () => {
+          const d = await fetchJsonTimeout('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=idr', 8000);
+          return Number(d && d.bitcoin && d.bitcoin.idr);
+        }
+      },
+      {
+        name: 'Coinbase',
+        load: async () => {
+          const d = await fetchJsonTimeout('https://api.coinbase.com/v2/prices/BTC-IDR/spot', 8000);
+          return Number(d && d.data && d.data.amount);
+        }
+      }
+    ];
+
+    let fetchedPrice = null;
+    let fetchedSource = null;
+    for (const p of providers) {
+      try {
+        const price = await p.load();
+        if (price && isFinite(price) && price > 1000000) {
+          fetchedPrice = price;
+          fetchedSource = p.name;
+          break;
+        }
+      } catch (err) {
+        // try next fallback provider
+      }
+    }
+
+    btcMarket.loading = false;
+    if (fetchedPrice) {
+      saveBtcPriceCache(fetchedPrice, fetchedSource);
+      hooks.onMarketPriceChange();
+      return btcMarket.priceIdr;
+    }
+
+    btcMarket.error = 'Gagal memuat harga pasar';
+    hooks.onMarketPriceChange();
+    return btcMarket.priceIdr;
+  }
+
+  function startBtcAutoRefresh() {
+    if (btcRefreshTimer || typeof setInterval === 'undefined') return;
+    btcRefreshTimer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (isOnline()) fetchBtcIdrPrice(false);
+    }, BTC_PRICE_TTL_MS);
+  }
+
+  function getBtcMarketState() {
+    return { ...btcMarket };
+  }
 
   // --------------------------------------------------------------------------
   // Helpers
@@ -698,8 +845,9 @@
       });
   }
 
-  function computeAssetPortfolio(assetName, liveUsdRate) {
+  function computeAssetPortfolio(assetName, liveUsdRate, opts = {}) {
     const cfg = getAssetConfig(assetName);
+    const isBtc = cfg.name === 'BTC';
     const txNewestFirst = getTransactionsForAsset(cfg.name);
     // Replay chronologically (oldest first) for accurate average cost & realized P/L
     const txChrono = [...txNewestFirst].reverse();
@@ -707,6 +855,7 @@
     const holdingsMap = new Map();
     let totalRealizedPlIdr = 0;
     let totalDividendIdr = 0;
+    let withdrawnToCashIdr = 0;
     let lastKnownFxRate = (liveUsdRate && isFinite(liveUsdRate) && liveUsdRate > 1000)
       ? Number(liveUsdRate)
       : 0;
@@ -759,6 +908,9 @@
         }
       } else if (tx.action_type === 'sell') {
         const netProceedsIdr = Math.max(0, toNum(tx.total_idr, 0) - toNum(tx.fee_idr, 0));
+        if (isBtc && isSellToCash(tx)) {
+          withdrawnToCashIdr += netProceedsIdr;
+        }
         if (cfg.subGroup === 'idr_fund') {
           // Reduce modal proportionally or by sold nominal
           const soldCost = h.costIdr > 0 ? Math.min(h.costIdr, toNum(tx.total_idr, 0)) : 0;
@@ -806,6 +958,10 @@
       ? Number(liveUsdRate)
       : (lastKnownFxRate > 1000 ? lastKnownFxRate : DEFAULT_USD_RATE);
 
+    const btcLivePrice = isBtc && btcMarket.priceIdr && btcMarket.priceIdr > 0
+      ? Number(btcMarket.priceIdr)
+      : null;
+
     const activeHoldings = [];
     let totalModalIdr = 0;
     let totalEquityIdr = 0;
@@ -815,7 +971,7 @@
       const isActive = cfg.subGroup === 'idr_fund' ? h.costIdr > 0 : h.qty > 1e-10;
       if (!isActive) return;
 
-      const manualVal = getManualPrice(cfg.name, h.ticker);
+      const manualVal = isBtc ? null : getManualPrice(cfg.name, h.ticker);
       let avgPrice = 0;
       let currentPrice = 0;
       let marketValueIdr = 0;
@@ -834,7 +990,12 @@
         marketValueIdr = marketValueUsd * effectiveUsdRate;
       } else if (cfg.group === 'unit_idr') {
         avgPrice = h.qty > 0 ? h.costIdr / h.qty : 0;
-        currentPrice = hasManualPrice ? manualVal : avgPrice;
+        if (isBtc) {
+          currentPrice = btcLivePrice !== null ? btcLivePrice : avgPrice;
+          hasManualPrice = false;
+        } else {
+          currentPrice = hasManualPrice ? manualVal : avgPrice;
+        }
         marketValueIdr = h.qty * currentPrice;
       } else if (cfg.subGroup === 'usd_cash') {
         avgPrice = h.qty > 0 ? h.costIdr / h.qty : effectiveUsdRate;
@@ -880,9 +1041,23 @@
     const unrealizedPlPct = totalModalIdr > 0 ? (totalEquityIdr - totalModalIdr) / totalModalIdr : 0;
     const totalRealizedAndDivIdr = Math.round(totalRealizedPlIdr + totalDividendIdr);
 
+    const allocatedIdr = typeof opts.allocatedIdr === 'number' && isFinite(opts.allocatedIdr)
+      ? Math.round(opts.allocatedIdr)
+      : Math.round(toNum(hooks.getAssetAllocation(cfg.name), 0));
+    const rawAvailableBalanceIdr = Math.round(allocatedIdr - totalModalIdr + totalRealizedPlIdr - withdrawnToCashIdr);
+    const availableBalanceIdr = Math.max(0, rawAvailableBalanceIdr);
+    const totalCombinedValueIdr = Math.round(availableBalanceIdr + totalEquityIdr);
+
+    const buyTransactions = txNewestFirst.filter((t) => t.action_type === 'buy');
+
     return {
       assetName: cfg.name,
       config: cfg,
+      allocatedIdr,
+      availableBalanceIdr,
+      rawAvailableBalanceIdr,
+      withdrawnToCashIdr: Math.round(withdrawnToCashIdr),
+      totalCombinedValueIdr,
       totalModalIdr: Math.round(totalModalIdr),
       totalEquityIdr: Math.round(totalEquityIdr),
       totalEquityUsd: cfg.currency === 'USD' ? totalEquityUsd : null,
@@ -892,6 +1067,10 @@
       dividendIdr: Math.round(totalDividendIdr),
       totalRealizedAndDivIdr,
       effectiveUsdRate,
+      livePriceUsed: btcLivePrice !== null,
+      btcMarket: isBtc ? getBtcMarketState() : null,
+      buyTxCount: buyTransactions.length,
+      singleBuyTx: buyTransactions.length === 1 ? buyTransactions[0] : null,
       holdings: activeHoldings,
       transactions: txNewestFirst,
       pendingCount: pendingQueue.upserts.length + pendingQueue.deletes.length
@@ -904,6 +1083,8 @@
       ...options
     };
     loadLocal();
+    loadBtcPriceCache();
+    startBtcAutoRefresh();
   }
 
   // Export clean public API
@@ -914,6 +1095,11 @@
     getAssetConfig,
     isSupportedAssetName,
     getTodayIso,
+    isSellToCash,
+    stripInternalTags,
+    attachSellDestinationTag,
+    fetchBtcIdrPrice,
+    getBtcMarketState,
     getTransactionsForAsset,
     getAllEntries: () => [...entries],
     createTransaction,

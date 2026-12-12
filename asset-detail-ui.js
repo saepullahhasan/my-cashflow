@@ -310,11 +310,20 @@
     // Group 3: BTC & Gold
     if (cfg.group === 'unit_idr') {
       const dec = cfg.decimals || 4;
+      const isBtc = cfg.name === 'BTC';
       return `
         <article class="ad-holding-card">
           <div class="ad-holding-top">
             <div class="ad-holding-id">
-              <span class="ad-ticker-badge is-commodity">${ctx.escapeHtml(cfg.name)}</span>
+              <div class="ad-holding-id-row">
+                <span class="ad-ticker-badge is-commodity">${ctx.escapeHtml(cfg.name)}</span>
+                ${isBtc ? `
+                  <button type="button" class="ad-edit-price-btn" data-ad-action="edit-btc-purchase" title="Ubah data pembelian BTC">
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+                    <span>Edit Beli</span>
+                  </button>
+                ` : ''}
+              </div>
               <span class="ad-holding-qty tabular">${ctx.escapeHtml(formatNumberId(h.qty, dec))} ${ctx.escapeHtml(cfg.unitLabel)}</span>
             </div>
             <div class="ad-holding-pl ${plClass} tabular">
@@ -328,8 +337,13 @@
               <span class="ad-kv-val tabular">${ctx.escapeHtml(ctx.formatRp(h.avgPrice))}</span>
             </div>
             <div class="ad-kv">
-              <span class="ad-kv-label">Harga Saat Ini ${editPriceBtn('Harga Saat Ini')}</span>
-              <span class="ad-kv-val is-editable tabular">${ctx.escapeHtml(ctx.formatRp(h.currentPrice))}</span>
+              <span class="ad-kv-label">
+                Harga Saat Ini
+                ${isBtc
+                  ? '<span class="ad-live-tag">Live</span>'
+                  : editPriceBtn('Harga Saat Ini')}
+              </span>
+              <span class="ad-kv-val ${isBtc ? 'is-strong' : 'is-editable'} tabular">${ctx.escapeHtml(ctx.formatRp(h.currentPrice))}</span>
             </div>
             <div class="ad-kv">
               <span class="ad-kv-label">Total Modal</span>
@@ -408,7 +422,17 @@
     `;
   }
 
+  function formatTimeHHMM(iso) {
+    if (!iso) return '';
+    try {
+      return new Date(iso).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+    } catch (err) {
+      return '';
+    }
+  }
+
   function renderPortfolioSubTab(data) {
+    const isBtc = data.assetName === 'BTC';
     if (!data.holdings.length) {
       return `
         <div class="ad-empty-card card">
@@ -417,7 +441,9 @@
           </div>
           <h4 class="ad-empty-title">Belum ada portofolio aktif di ${ctx.escapeHtml(data.assetName)}</h4>
           <p class="ad-empty-desc">
-            Catat transaksi pembelian pertama di Jurnal Transaksi untuk menghitung harga rata-rata, valuasi pasar, dan P/L secara otomatis.
+            ${isBtc
+              ? `Saldo Tersedia BTC Anda saat ini <strong>${ctx.escapeHtml(maskMoney(ctx.formatRp(data.availableBalanceIdr)))}</strong>. Catat pembelian BTC untuk mulai memantau valuasi realtime.`
+              : 'Catat transaksi pembelian pertama di Jurnal Transaksi untuk menghitung harga rata-rata, valuasi pasar, dan P/L secara otomatis.'}
           </p>
           <button type="button" class="btn-primary ad-empty-cta" data-ad-action="add-tx">
             + Catat Transaksi Pertama
@@ -426,10 +452,29 @@
       `;
     }
 
+    let hintHtml = 'Ketuk <strong>Edit</strong> pada harga/nilai saat ini untuk memperbarui valuasi pasar.';
+    if (isBtc) {
+      const m = data.btcMarket || {};
+      const timeStr = formatTimeHHMM(m.updatedAt);
+      const srcText = m.loading
+        ? 'Memperbarui harga pasar BTC/IDR...'
+        : (m.priceIdr
+          ? `Harga pasar BTC/IDR realtime (${ctx.escapeHtml(m.source || 'Market')}${timeStr ? ` • ${timeStr}` : ''})`
+          : 'Harga pasar BTC/IDR otomatis mengikuti market saat online.');
+      hintHtml = srcText;
+    }
+
     return `
       <div class="ad-section-bar">
-        <span class="ad-section-hint">Ketuk <strong>Edit</strong> pada harga/nilai saat ini untuk memperbarui valuasi pasar.</span>
-        <button type="button" class="ad-btn-add-sm" data-ad-action="add-tx">+ Transaksi</button>
+        <span class="ad-section-hint">${hintHtml}</span>
+        <div class="ad-section-bar-actions">
+          ${isBtc ? `
+            <button type="button" class="ad-btn-refresh-sm" data-ad-action="refresh-btc-price" title="Perbarui harga BTC/IDR">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+            </button>
+          ` : ''}
+          <button type="button" class="ad-btn-add-sm" data-ad-action="add-tx">+ Transaksi</button>
+        </div>
       </div>
       <div class="ad-holding-list">
         ${data.holdings.map((h) => renderHoldingCard(h, data.config)).join('')}
@@ -466,7 +511,9 @@
   }
 
   function renderJournalSubTab(data) {
+    const store = global.AssetJournalStore;
     const cfg = data.config;
+    const isBtc = cfg.name === 'BTC';
     const headerHtml = `
       <div class="ad-journal-bar">
         <span class="ad-journal-count">${data.transactions.length} Transaksi Tercatat</span>
@@ -482,7 +529,9 @@
         <div class="ad-empty-card card">
           <h4 class="ad-empty-title">Jurnal Transaksi Masih Kosong</h4>
           <p class="ad-empty-desc">
-            Catat transaksi Beli, Jual, atau ${ctx.escapeHtml(cfg.dividendLabel)} untuk ${ctx.escapeHtml(data.assetName)}.
+            ${isBtc
+              ? 'Catat transaksi Beli atau Jual untuk BTC.'
+              : `Catat transaksi Beli, Jual, atau ${ctx.escapeHtml(cfg.dividendLabel)} untuk ${ctx.escapeHtml(data.assetName)}.`}
           </p>
         </div>
       `;
@@ -500,6 +549,10 @@
       const usdSub = (cfg.group === 'us_equity' && tx.action_type !== 'dividend')
         ? formatUsdVal(tx.quantity * tx.price_per_unit, 2)
         : (cfg.subGroup === 'usd_cash' && tx.action_type !== 'dividend' ? formatUsdVal(tx.quantity, 2) : null);
+      const toCashBadge = (isBtc && store && store.isSellToCash(tx))
+        ? '<span class="ad-dest-pill">→ Sisa Kas</span>'
+        : '';
+      const cleanNote = (store && store.stripInternalTags) ? store.stripInternalTags(tx.note) : tx.note;
 
       return `
         <article class="ad-tx-card">
@@ -508,6 +561,7 @@
               <div class="ad-tx-badges">
                 <span class="ad-action-pill ${badgeClass}">${ctx.escapeHtml(badgeLabel)}</span>
                 <span class="ad-tx-ticker">${ctx.escapeHtml(tx.ticker)}</span>
+                ${toCashBadge}
               </div>
               <span class="ad-tx-date tabular">${ctx.escapeHtml(formatDateId(tx.tx_date))}</span>
             </div>
@@ -516,7 +570,7 @@
               <div class="ad-tx-info">
                 <span class="ad-tx-detail tabular">${ctx.escapeHtml(detailLine)}</span>
                 ${tx.fee_idr > 0 ? `<span class="ad-tx-fee tabular">Biaya/Fee: ${ctx.escapeHtml(ctx.formatRp(tx.fee_idr))}</span>` : ''}
-                ${tx.note ? `<span class="ad-tx-note">${ctx.escapeHtml(tx.note)}</span>` : ''}
+                ${cleanNote ? `<span class="ad-tx-note">${ctx.escapeHtml(cleanNote)}</span>` : ''}
               </div>
               <div class="ad-tx-amount-col tabular">
                 <span class="ad-tx-total">${ctx.escapeHtml(totalRpText)}</span>
@@ -558,6 +612,7 @@
 
     const data = store.computeAssetPortfolio(uiState.assetName, ctx.getUsdRate());
     const cfg = data.config;
+    const isBtc = cfg.name === 'BTC';
     const user = ctx.getAuthUser();
     const syncBadge = user
       ? (data.pendingCount > 0 ? 'Menunggu Sync' : 'Cloud Sync')
@@ -565,15 +620,31 @@
     const syncClass = user ? (data.pendingCount > 0 ? 'is-pending' : 'is-cloud') : 'is-local';
 
     const unPlClass = data.unrealizedPlIdr > 0 ? 'is-pos' : (data.unrealizedPlIdr < 0 ? 'is-neg' : 'is-flat');
-    const rePlClass = data.totalRealizedAndDivIdr > 0 ? 'is-pos' : (data.totalRealizedAndDivIdr < 0 ? 'is-neg' : 'is-flat');
+    const realizedDisplayVal = isBtc ? data.realizedPlIdr : data.totalRealizedAndDivIdr;
+    const rePlClass = realizedDisplayVal > 0 ? 'is-pos' : (realizedDisplayVal < 0 ? 'is-neg' : 'is-flat');
 
     const equityUsdSub = (data.totalEquityUsd !== null && !ctx.getHideBalance())
       ? `<span class="ad-hero-usd tabular">${ctx.escapeHtml(formatUsdVal(data.totalEquityUsd, 2))} &middot; Kurs ${ctx.escapeHtml(ctx.formatRp(data.effectiveUsdRate))}</span>`
       : '';
 
-    const realizedBreakdown = (data.realizedPlIdr !== 0 || data.dividendIdr !== 0)
+    const realizedBreakdown = (!isBtc && (data.realizedPlIdr !== 0 || data.dividendIdr !== 0))
       ? `<span class="ad-stat-sub tabular">Jual ${ctx.escapeHtml(maskMoney(formatSignedRp(data.realizedPlIdr)))} &middot; ${ctx.escapeHtml(cfg.dividendLabel)} ${ctx.escapeHtml(maskMoney(ctx.formatRp(data.dividendIdr)))}</span>`
       : '';
+
+    let summaryHeadRightHtml = '<button type="button" class="ad-quick-add-btn" data-ad-action="add-tx">+ Catat</button>';
+    if (isBtc) {
+      const m = data.btcMarket || {};
+      const liveText = m.loading
+        ? 'Memuat BTC/IDR...'
+        : (m.priceIdr ? `1 BTC ≈ ${ctx.formatRp(m.priceIdr)}` : 'Refresh BTC/IDR');
+      summaryHeadRightHtml = `
+        <button type="button" class="ad-btc-live-pill tabular" data-ad-action="refresh-btc-price" title="Ketuk untuk perbarui harga pasar BTC/IDR">
+          <span class="ad-live-dot"></span>
+          <span>${ctx.escapeHtml(liveText)}</span>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+        </button>
+      `;
+    }
 
     root.innerHTML = `
       <div class="stack-md ad-page">
@@ -596,7 +667,7 @@
         <section class="ad-summary-card">
           <div class="ad-summary-head">
             <span class="ad-group-chip">${ctx.escapeHtml(cfg.groupLabel)}</span>
-            <button type="button" class="ad-quick-add-btn" data-ad-action="add-tx">+ Catat</button>
+            ${summaryHeadRightHtml}
           </div>
 
           <div class="ad-hero-equity">
@@ -605,7 +676,15 @@
             ${equityUsdSub}
           </div>
 
-          <div class="ad-summary-grid">
+          <div class="ad-summary-grid ${isBtc ? 'is-btc-grid' : ''}">
+            ${isBtc ? `
+              <div class="ad-stat-box is-rdn">
+                <span class="ad-stat-label">Saldo Tersedia (RDN BTC)</span>
+                <span class="ad-stat-val is-blue tabular">${ctx.escapeHtml(maskMoney(ctx.formatRp(data.availableBalanceIdr)))}</span>
+                <span class="ad-stat-sub tabular">Alokasi: ${ctx.escapeHtml(maskMoney(ctx.formatRp(data.allocatedIdr)))}</span>
+              </div>
+            ` : ''}
+
             <div class="ad-stat-box">
               <span class="ad-stat-label">Total Modal</span>
               <span class="ad-stat-val tabular">${ctx.escapeHtml(maskMoney(ctx.formatRp(data.totalModalIdr)))}</span>
@@ -617,9 +696,9 @@
               <span class="ad-stat-pill ${unPlClass} tabular">${ctx.escapeHtml(formatSignedPct(data.unrealizedPlPct))}</span>
             </div>
 
-            <div class="ad-stat-box is-wide">
-              <span class="ad-stat-label">Realized P/L + ${ctx.escapeHtml(cfg.dividendLabel)}</span>
-              <span class="ad-stat-val ${rePlClass} tabular">${ctx.escapeHtml(maskMoney(formatSignedRp(data.totalRealizedAndDivIdr)))}</span>
+            <div class="ad-stat-box ${isBtc ? '' : 'is-wide'}">
+              <span class="ad-stat-label">${isBtc ? 'Realized P/L' : `Realized P/L + ${ctx.escapeHtml(cfg.dividendLabel)}`}</span>
+              <span class="ad-stat-val ${rePlClass} tabular">${ctx.escapeHtml(maskMoney(formatSignedRp(realizedDisplayVal)))}</span>
               ${realizedBreakdown}
             </div>
           </div>
@@ -750,10 +829,31 @@
   function openTransactionModal(editTx = null) {
     const store = global.AssetJournalStore;
     const cfg = store.getAssetConfig(uiState.assetName);
+    const isBtc = cfg.name === 'BTC';
     const isEdit = Boolean(editTx);
     const liveFx = Math.round(ctx.getUsdRate() || 16000);
+    const currentData = store.computeAssetPortfolio(cfg.name, liveFx);
+    const btcMarket = isBtc ? (store.getBtcMarketState() || {}) : {};
+    const btcLivePrice = isBtc && btcMarket.priceIdr > 0 ? Math.round(btcMarket.priceIdr) : 0;
+
+    // Available balance cap for BTC Buy (if editing an existing buy, add back its previous total+fee)
+    const editPrevBuyCost = (isBtc && isEdit && editTx.action_type === 'buy')
+      ? (Math.round(Number(editTx.total_idr) || 0) + Math.round(Number(editTx.fee_idr) || 0))
+      : 0;
+    const maxBtcBuyIdr = isBtc ? Math.max(0, currentData.availableBalanceIdr + editPrevBuyCost) : Infinity;
+
+    // Max BTC qty available to sell (if editing an existing sell, add back its previous qty)
+    const activeBtcHolding = isBtc && currentData.holdings[0] ? currentData.holdings[0] : null;
+    const editPrevSellQty = (isBtc && isEdit && editTx.action_type === 'sell')
+      ? (Number(editTx.quantity) || 0)
+      : 0;
+    const maxBtcSellQty = isBtc ? Math.max(0, (activeBtcHolding ? activeBtcHolding.qty : 0) + editPrevSellQty) : Infinity;
 
     let currentAction = editTx ? editTx.action_type : 'buy';
+    if (isBtc && currentAction === 'dividend') currentAction = 'buy';
+
+    let btcSellDest = (isBtc && isEdit && store.isSellToCash(editTx)) ? 'cash' : 'rdn';
+    let btcSellUseMaxQty = false;
 
     const initTicker = editTx
       ? editTx.ticker
@@ -761,7 +861,7 @@
     const initQty = editTx && editTx.quantity > 0 ? String(editTx.quantity) : '';
     const initPrice = editTx && editTx.price_per_unit > 0
       ? (cfg.group === 'us_equity' ? String(editTx.price_per_unit) : Math.round(editTx.price_per_unit).toLocaleString('id-ID'))
-      : '';
+      : (isBtc && btcLivePrice > 0 ? btcLivePrice.toLocaleString('id-ID') : '');
     const initFx = editTx && editTx.fx_rate_idr > 1000
       ? Math.round(editTx.fx_rate_idr).toLocaleString('id-ID')
       : liveFx.toLocaleString('id-ID');
@@ -772,7 +872,9 @@
       ? Math.round(editTx.fee_idr).toLocaleString('id-ID')
       : '';
     const initDate = editTx ? editTx.tx_date : store.getTodayIso();
-    const initNote = editTx ? (editTx.note || '') : '';
+    const initNote = editTx
+      ? (store.stripInternalTags ? store.stripInternalTags(editTx.note) : (editTx.note || ''))
+      : '';
 
     ctx.openModal(`
       <div class="sheet-handle"></div>
@@ -785,10 +887,10 @@
         <!-- Transaction Type Segmented Control -->
         <div class="form-group">
           <label class="form-label">Tipe Transaksi</label>
-          <div class="ad-type-switch" id="ad-type-switch">
+          <div class="ad-type-switch ${isBtc ? 'is-two-col' : ''}" id="ad-type-switch">
             <button type="button" class="ad-type-btn ${currentAction === 'buy' ? 'active is-buy' : ''}" data-tx-type="buy">Beli</button>
             <button type="button" class="ad-type-btn ${currentAction === 'sell' ? 'active is-sell' : ''}" data-tx-type="sell">Jual</button>
-            <button type="button" class="ad-type-btn ${currentAction === 'dividend' ? 'active is-div' : ''}" data-tx-type="dividend">${ctx.escapeHtml(cfg.dividendLabel)}</button>
+            ${isBtc ? '' : `<button type="button" class="ad-type-btn ${currentAction === 'dividend' ? 'active is-div' : ''}" data-tx-type="dividend">${ctx.escapeHtml(cfg.dividendLabel)}</button>`}
           </div>
         </div>
 
@@ -814,7 +916,7 @@
         <div class="form-group">
           <label class="form-label" for="ad-tx-note">Catatan (opsional)</label>
           <input id="ad-tx-note" class="form-input" type="text" maxlength="140"
-            placeholder="cth: DCA bulanan, ambil profit, kupon seri..." value="${ctx.escapeHtml(initNote)}" />
+            placeholder="${isBtc ? 'cth: DCA bulanan, ambil profit...' : 'cth: DCA bulanan, ambil profit, kupon seri...'}" value="${ctx.escapeHtml(initNote)}" />
         </div>
 
         <div class="sheet-footer">
@@ -858,7 +960,150 @@
         </div>
       ` : '';
 
-      // Dividend / Kupon form
+      // Special BTC Rupiah-based Buy & Sell form
+      if (isBtc) {
+        btcSellUseMaxQty = false;
+        if (action === 'buy') {
+          fieldsEl.innerHTML = `
+            <div class="form-group">
+              <div class="ad-label-row">
+                <label class="form-label" for="ad-f-total">Nominal Beli (Rp)</label>
+                <span class="ad-avail-hint tabular">Tersedia: <strong>${ctx.escapeHtml(ctx.formatRp(maxBtcBuyIdr))}</strong></span>
+              </div>
+              <div class="ad-input-with-max">
+                <div class="ad-input-wrap" style="flex:1">
+                  <span class="ad-input-prefix">Rp</span>
+                  <input id="ad-f-total" class="form-input ad-has-prefix tabular" type="text" inputmode="numeric"
+                    placeholder="cth: 1.000.000" value="${ctx.escapeHtml(totalVal)}" required autocomplete="off" />
+                </div>
+                <button type="button" class="ad-max-btn" id="ad-btc-max-buy" ${maxBtcBuyIdr <= 0 ? 'disabled' : ''}>Max</button>
+              </div>
+            </div>
+            <div class="form-group">
+              <div class="ad-label-row">
+                <label class="form-label" for="ad-f-price">Harga BTC saat beli (Rp)</label>
+                ${btcLivePrice > 0 ? `<button type="button" class="ad-use-live-btn tabular" id="ad-btc-use-live">Live: ${ctx.escapeHtml(ctx.formatRp(btcLivePrice))}</button>` : ''}
+              </div>
+              <div class="ad-input-wrap">
+                <span class="ad-input-prefix">Rp</span>
+                <input id="ad-f-price" class="form-input ad-has-prefix tabular" type="text" inputmode="numeric"
+                  placeholder="cth: 800.000.000" value="${ctx.escapeHtml(priceVal)}" required autocomplete="off" />
+              </div>
+            </div>
+          `;
+        } else {
+          // BTC Sell
+          const estMaxSellIdr = btcLivePrice > 0
+            ? Math.round(maxBtcSellQty * btcLivePrice)
+            : (activeBtcHolding ? activeBtcHolding.marketValueIdr : 0);
+          fieldsEl.innerHTML = `
+            <div class="form-group">
+              <div class="ad-label-row">
+                <label class="form-label" for="ad-f-total">Nominal Jual (Rp)</label>
+                <span class="ad-avail-hint tabular">Aktif: <strong>${ctx.escapeHtml(formatNumberId(maxBtcSellQty, 8))} BTC</strong></span>
+              </div>
+              <div class="ad-input-with-max">
+                <div class="ad-input-wrap" style="flex:1">
+                  <span class="ad-input-prefix">Rp</span>
+                  <input id="ad-f-total" class="form-input ad-has-prefix tabular" type="text" inputmode="numeric"
+                    placeholder="cth: 1.200.000" value="${ctx.escapeHtml(totalVal)}" required autocomplete="off" />
+                </div>
+                <button type="button" class="ad-max-btn" id="ad-btc-max-sell" ${maxBtcSellQty <= 1e-10 ? 'disabled' : ''}>Max</button>
+              </div>
+              ${estMaxSellIdr > 0 ? `<span class="ad-field-hint tabular">Estimasi nilai penuh saat ini: ${ctx.escapeHtml(ctx.formatRp(estMaxSellIdr))}</span>` : ''}
+            </div>
+            <div class="form-group">
+              <div class="ad-label-row">
+                <label class="form-label" for="ad-f-price">Harga BTC saat jual (Rp)</label>
+                ${btcLivePrice > 0 ? `<button type="button" class="ad-use-live-btn tabular" id="ad-btc-use-live">Live: ${ctx.escapeHtml(ctx.formatRp(btcLivePrice))}</button>` : ''}
+              </div>
+              <div class="ad-input-wrap">
+                <span class="ad-input-prefix">Rp</span>
+                <input id="ad-f-price" class="form-input ad-has-prefix tabular" type="text" inputmode="numeric"
+                  placeholder="cth: 1.500.000.000" value="${ctx.escapeHtml(priceVal)}" required autocomplete="off" />
+              </div>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Tujuan Dana Hasil Jual</label>
+              <div class="ad-dest-switch" id="ad-btc-dest-switch">
+                <button type="button" class="ad-dest-btn ${btcSellDest === 'rdn' ? 'active' : ''}" data-dest="rdn">Saldo Tersedia BTC</button>
+                <button type="button" class="ad-dest-btn ${btcSellDest === 'cash' ? 'active' : ''}" data-dest="cash">Masuk ke Sisa Kas</button>
+              </div>
+            </div>
+          `;
+        }
+
+        // Bind BTC-specific helper buttons
+        const maxBuyBtn = document.getElementById('ad-btc-max-buy');
+        const maxSellBtn = document.getElementById('ad-btc-max-sell');
+        const useLiveBtn = document.getElementById('ad-btc-use-live');
+        const destSwitch = document.getElementById('ad-btc-dest-switch');
+        const totalEl = document.getElementById('ad-f-total');
+        const priceEl = document.getElementById('ad-f-price');
+
+        if (maxBuyBtn && totalEl) {
+          maxBuyBtn.addEventListener('click', () => {
+            const feeNow = Math.max(0, parseIdrInput(feeInput ? feeInput.value : '') || 0);
+            const maxNominal = Math.max(0, maxBtcBuyIdr - feeNow);
+            totalEl.value = maxNominal > 0 ? Math.round(maxNominal).toLocaleString('id-ID') : '';
+            updatePreview();
+          });
+        }
+        if (maxSellBtn && totalEl) {
+          maxSellBtn.addEventListener('click', () => {
+            const sellPrice = parseIdrInput(priceEl ? priceEl.value : '') || btcLivePrice || (activeBtcHolding ? activeBtcHolding.currentPrice : 0);
+            if (sellPrice > 0 && priceEl && !parseIdrInput(priceEl.value)) {
+              priceEl.value = Math.round(sellPrice).toLocaleString('id-ID');
+            }
+            const fullIdr = Math.round(maxBtcSellQty * sellPrice);
+            totalEl.value = fullIdr > 0 ? fullIdr.toLocaleString('id-ID') : '';
+            btcSellUseMaxQty = true;
+            updatePreview();
+          });
+        }
+        if (useLiveBtn && priceEl && btcLivePrice > 0) {
+          useLiveBtn.addEventListener('click', () => {
+            priceEl.value = btcLivePrice.toLocaleString('id-ID');
+            if (btcSellUseMaxQty && totalEl) {
+              totalEl.value = Math.round(maxBtcSellQty * btcLivePrice).toLocaleString('id-ID');
+            }
+            updatePreview();
+          });
+        }
+        if (destSwitch) {
+          destSwitch.addEventListener('click', (e) => {
+            const b = e.target.closest('[data-dest]');
+            if (!b) return;
+            btcSellDest = b.dataset.dest === 'cash' ? 'cash' : 'rdn';
+            destSwitch.querySelectorAll('.ad-dest-btn').forEach((btn) => {
+              btn.classList.toggle('active', btn.dataset.dest === btcSellDest);
+            });
+            updatePreview();
+          });
+        }
+        if (totalEl) {
+          totalEl.addEventListener('input', () => {
+            btcSellUseMaxQty = false;
+            formatIdrLive(totalEl);
+            updatePreview();
+          });
+        }
+        if (priceEl) {
+          priceEl.addEventListener('input', () => {
+            formatIdrLive(priceEl);
+            if (btcSellUseMaxQty && totalEl) {
+              const pNow = parseIdrInput(priceEl.value) || 0;
+              if (pNow > 0) totalEl.value = Math.round(maxBtcSellQty * pNow).toLocaleString('id-ID');
+            }
+            updatePreview();
+          });
+        }
+
+        updatePreview();
+        return;
+      }
+
+      // Dividend / Kupon form (non-BTC assets)
       if (action === 'dividend') {
         if (cfg.group === 'us_equity') {
           fieldsEl.innerHTML = `
@@ -943,23 +1188,21 @@
           </div>
         `;
       }
-      // Group 3: BTC & Gold (Buy / Sell)
+      // Group 3: Gold (Buy / Sell)
       else if (cfg.group === 'unit_idr') {
-        const qtyPlaceholder = cfg.name === 'BTC' ? 'cth: 0.00250000' : 'cth: 2.5';
-        const pricePlaceholder = cfg.name === 'BTC' ? 'cth: 1.500.000.000' : 'cth: 1.450.000';
         fieldsEl.innerHTML = `
           <div class="ad-row-2">
             <div class="form-group">
               <label class="form-label" for="ad-f-qty">Jumlah (${ctx.escapeHtml(cfg.unitLabel)})</label>
               <input id="ad-f-qty" class="form-input tabular" type="text" inputmode="decimal"
-                placeholder="${qtyPlaceholder}" value="${ctx.escapeHtml(qtyVal)}" required autocomplete="off" />
+                placeholder="cth: 2.5" value="${ctx.escapeHtml(qtyVal)}" required autocomplete="off" />
             </div>
             <div class="form-group">
               <label class="form-label" for="ad-f-price">Harga / ${ctx.escapeHtml(cfg.unitLabel)} (Rp)</label>
               <div class="ad-input-wrap">
                 <span class="ad-input-prefix">Rp</span>
                 <input id="ad-f-price" class="form-input ad-has-prefix tabular" type="text" inputmode="numeric"
-                  placeholder="${pricePlaceholder}" value="${ctx.escapeHtml(priceVal)}" required autocomplete="off" />
+                  placeholder="cth: 1.450.000" value="${ctx.escapeHtml(priceVal)}" required autocomplete="off" />
               </div>
             </div>
           </div>
@@ -988,7 +1231,7 @@
           </div>
         `;
       }
-      // Group 4B: Bonds & RDPU (Buy / Sell)
+      // Group 4B: Bonds & RDPU & Dana Darurat (Buy / Sell)
       else {
         fieldsEl.innerHTML = `
           ${tickerFieldHtml}
@@ -1039,7 +1282,10 @@
       const v = readCurrentFormValues();
       const feeIdr = Math.max(0, parseIdrInput(feeInput ? feeInput.value : '') || 0);
       const txDate = (document.getElementById('ad-tx-date') || {}).value || store.getTodayIso();
-      const note = ((document.getElementById('ad-tx-note') || {}).value || '').trim();
+      const rawNote = ((document.getElementById('ad-tx-note') || {}).value || '').trim();
+      const note = (isBtc && currentAction === 'sell' && store.attachSellDestinationTag)
+        ? store.attachSellDestinationTag(rawNote, btcSellDest)
+        : rawNote;
 
       let quantity = 0;
       let pricePerUnit = 0;
@@ -1047,7 +1293,15 @@
       let totalIdr = 0;
       let totalUsd = null;
 
-      if (currentAction === 'dividend') {
+      if (isBtc) {
+        totalIdr = Math.round(parseIdrInput(v.total) || 0);
+        pricePerUnit = Math.round(parseIdrInput(v.price) || 0);
+        if (currentAction === 'sell' && btcSellUseMaxQty && maxBtcSellQty > 0) {
+          quantity = maxBtcSellQty;
+        } else {
+          quantity = pricePerUnit > 0 ? Math.round((totalIdr / pricePerUnit) * 1e8) / 1e8 : 0;
+        }
+      } else if (currentAction === 'dividend') {
         if (cfg.group === 'us_equity') {
           pricePerUnit = parseFlexNumber(v.price) || 0;
           fxRateIdr = parseIdrInput(v.fx) || liveFx;
@@ -1088,7 +1342,7 @@
       return {
         asset_name: cfg.name,
         action_type: currentAction,
-        ticker: v.ticker,
+        ticker: isBtc ? 'BTC' : v.ticker,
         quantity,
         price_per_unit: pricePerUnit,
         fx_rate_idr: fxRateIdr,
@@ -1104,6 +1358,24 @@
     function updatePreview() {
       if (!previewEl) return;
       const p = computeFormPayload();
+      if (isBtc) {
+        const netIdr = p.action_type === 'buy'
+          ? p.total_idr + p.fee_idr
+          : Math.max(0, p.total_idr - p.fee_idr);
+        const unitLabel = p.action_type === 'buy' ? 'Unit BTC Didapat' : 'Unit BTC Dijual';
+        const subLine = p.action_type === 'buy'
+          ? `Total Modal: ${ctx.formatRp(netIdr)}`
+          : `Dana Diterima: ${ctx.formatRp(netIdr)} (${btcSellDest === 'cash' ? 'ke Sisa Kas' : 'ke Saldo BTC'})`;
+        previewEl.innerHTML = `
+          <span class="ad-calc-label">${ctx.escapeHtml(unitLabel)}</span>
+          <div class="ad-calc-values">
+            <strong class="ad-calc-idr">${ctx.escapeHtml(formatNumberId(p.quantity, 8))} BTC</strong>
+            <span class="ad-calc-usd">${ctx.escapeHtml(subLine)}</span>
+          </div>
+        `;
+        return;
+      }
+
       const netIdr = p.action_type === 'buy'
         ? p.total_idr + p.fee_idr
         : (p.action_type === 'sell' ? Math.max(0, p.total_idr - p.fee_idr) : p.total_idr);
@@ -1155,6 +1427,34 @@
         if (p.total_idr <= 0) {
           ctx.showToast('Nominal transaksi harus lebih dari 0');
           return;
+        }
+        if (isBtc) {
+          if (p.price_per_unit <= 0) {
+            ctx.showToast('Masukkan harga BTC (Rp) yang valid');
+            return;
+          }
+          if (p.action_type === 'buy') {
+            if (maxBtcBuyIdr <= 0) {
+              ctx.showToast('Saldo Tersedia BTC Rp 0 — tambah alokasi BTC di Cashflow/Aset Awal');
+              return;
+            }
+            if ((p.total_idr + p.fee_idr) > maxBtcBuyIdr) {
+              ctx.showToast(`Nominal beli melebihi Saldo Tersedia (${ctx.formatRp(maxBtcBuyIdr)})`);
+              return;
+            }
+          } else if (p.action_type === 'sell') {
+            if (maxBtcSellQty <= 1e-10) {
+              ctx.showToast('Belum ada saldo BTC aktif untuk dijual');
+              return;
+            }
+            if (p.quantity > maxBtcSellQty + 1e-8) {
+              ctx.showToast(`Unit jual melebihi posisi BTC aktif (${formatNumberId(maxBtcSellQty, 8)} BTC)`);
+              return;
+            }
+            if (p.quantity > maxBtcSellQty) {
+              p.quantity = maxBtcSellQty;
+            }
+          }
         }
         if (p.action_type !== 'dividend' && cfg.subGroup !== 'idr_fund' && p.quantity <= 0) {
           ctx.showToast('Jumlah unit/lot/shares harus lebih dari 0');
@@ -1263,6 +1563,24 @@
         openDeleteConfirmModal(target.dataset.txId);
       } else if (action === 'edit-price') {
         openEditPriceModal(target.dataset.ticker);
+      } else if (action === 'refresh-btc-price') {
+        const store = global.AssetJournalStore;
+        if (store && store.fetchBtcIdrPrice) {
+          store.fetchBtcIdrPrice(true).then((price) => {
+            if (price) ctx.showToast(`Harga BTC diperbarui: ${ctx.formatRp(price)}`);
+            else ctx.showToast('Gagal memperbarui harga BTC — cek koneksi internet');
+          });
+        }
+      } else if (action === 'edit-btc-purchase') {
+        const store = global.AssetJournalStore;
+        const data = store.computeAssetPortfolio('BTC', ctx.getUsdRate());
+        if (data.buyTxCount === 1 && data.singleBuyTx) {
+          openTransactionModal(data.singleBuyTx);
+        } else {
+          uiState.subTab = 'journal';
+          render();
+          ctx.showToast('Pilih transaksi beli BTC yang ingin diedit');
+        }
       }
     });
   }
@@ -1282,6 +1600,9 @@
       uiState.subTab = opts.subTab;
     } else if (!opts.keepSubTab) {
       uiState.subTab = 'portfolio';
+    }
+    if (uiState.assetName === 'BTC' && global.AssetJournalStore && global.AssetJournalStore.fetchBtcIdrPrice) {
+      global.AssetJournalStore.fetchBtcIdrPrice(false);
     }
     render();
   }

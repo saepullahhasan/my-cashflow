@@ -1119,6 +1119,31 @@
     };
   }
 
+  function getAssetTotalAllocation(assetName) {
+    const target = normalizeLegacyLabel(assetName).toLowerCase();
+    let total = 0;
+    const initAssetsList = Array.isArray(state.initialAssets && state.initialAssets.assets)
+      ? state.initialAssets.assets
+      : [];
+    initAssetsList.forEach((item) => {
+      if (!item) return;
+      if (!isInvestmentType(item.type) && !isUsdCashName(item.name)) return;
+      if (normalizeLegacyLabel(item.name).toLowerCase() === target) {
+        total += Number(item.amount) || 0;
+      }
+    });
+    (Array.isArray(state.months) ? state.months : []).forEach((m) => {
+      (Array.isArray(m.allocations) ? m.allocations : []).forEach((item) => {
+        if (!item) return;
+        if (!isInvestmentType(item.type) && !isUsdCashName(item.name)) return;
+        if (normalizeLegacyLabel(item.name).toLowerCase() === target) {
+          total += Number(item.amount) || 0;
+        }
+      });
+    });
+    return Math.round(total);
+  }
+
   function computePortfolioSummary() {
     const byInstrument = new Map();
     const monthlySeries = [];
@@ -1196,10 +1221,35 @@
       });
     });
 
-    const instruments = Array.from(byInstrument.values())
-      .filter((inst) => inst.amount > 0);
+    let totalCashWithInitial = totalNetCashAll + initialCash;
 
-    const totalCashWithInitial = totalNetCashAll + initialCash;
+    // Sync BTC realtime valuation (Saldo Tersedia + Equity Live) & Sisa Kas transfer
+    const btcEntry = byInstrument.get('BTC');
+    if (btcEntry && window.AssetJournalStore) {
+      const btcData = window.AssetJournalStore.computeAssetPortfolio('BTC', state.fx.rate, {
+        allocatedIdr: btcEntry.amount
+      });
+      if (btcData.transactions.length > 0) {
+        const btcAllocated = btcEntry.amount;
+        const btcDisplayValue = btcData.totalCombinedValueIdr;
+        const btcDelta = btcDisplayValue - btcAllocated;
+        btcEntry.amount = btcDisplayValue;
+        btcEntry.btcLiveMeta = {
+          hasActivePosition: btcData.holdings.length > 0,
+          unrealizedPlPct: btcData.unrealizedPlPct,
+          unrealizedPlIdr: btcData.unrealizedPlIdr,
+          livePriceUsed: btcData.livePriceUsed
+        };
+        if (btcData.withdrawnToCashIdr > 0) {
+          totalCashWithInitial += btcData.withdrawnToCashIdr;
+        }
+        cumulative += (btcDelta + btcData.withdrawnToCashIdr);
+      }
+    }
+
+    const instruments = Array.from(byInstrument.values())
+      .filter((inst) => inst.amount > 0 || (inst.btcLiveMeta && inst.btcLiveMeta.hasActivePosition));
+
     if (state.months.length > 0 || initialCash !== 0) {
       instruments.push({
         name: 'Sisa Kas',
@@ -2496,9 +2546,23 @@
                           <span class="instrument-val ${valLenClass} tabular">${escapeHtml(primaryValStr)}</span>
                           <span class="instrument-sub-val tabular">${usdSubValHtml}</span>
                         </div>
+                      ` : (inst.btcLiveMeta && inst.btcLiveMeta.hasActivePosition ? `
+                        <div class="instrument-val-stack">
+                          <span class="instrument-val ${valLenClass} tabular">${escapeHtml(primaryValStr)}</span>
+                          ${(() => {
+                            const plPct = (inst.btcLiveMeta.unrealizedPlPct || 0) * 100;
+                            const isNeg = inst.btcLiveMeta.unrealizedPlIdr < 0;
+                            const isPos = inst.btcLiveMeta.unrealizedPlIdr > 0;
+                            const arrow = isNeg ? '▼' : '▲';
+                            const sign = isPos ? '+' : (isNeg ? '-' : '');
+                            const cls = isNeg ? 'is-neg' : (isPos ? 'is-pos' : 'is-flat');
+                            const pctStr = Math.abs(plPct).toLocaleString('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+                            return `<span class="instrument-pl-sub ${cls} tabular">${arrow} ${sign}${pctStr}%</span>`;
+                          })()}
+                        </div>
                       ` : `
                         <span class="instrument-val ${valLenClass} tabular">${escapeHtml(primaryValStr)}</span>
-                      `}
+                      `)}
                       <span class="pct-chip tabular">${escapeHtml(formatPct(ratio))}</span>
                     </div>
                   </div>
@@ -4813,6 +4877,9 @@
 
     window.addEventListener('online', () => {
       fetchUsdToIdr(false);
+      if (window.AssetJournalStore && window.AssetJournalStore.fetchBtcIdrPrice) {
+        window.AssetJournalStore.fetchBtcIdrPrice(false);
+      }
       if (state.auth.user) {
         if (pendingCloudSync) {
           pushStateToCloud({ toast: 'Kembali online — data tersinkron ke cloud' });
@@ -4886,9 +4953,19 @@
       window.AssetJournalStore.init({
         getSupabase: () => supabaseClient,
         getUser: () => state.auth.user,
+        getAssetAllocation: getAssetTotalAllocation,
         onChange: () => {
           if (state.activeTab === 'asset-detail' && window.AssetDetailUI) {
             window.AssetDetailUI.render();
+          } else if (state.activeTab === 'overview') {
+            renderOverview();
+          }
+        },
+        onMarketPriceChange: () => {
+          if (state.activeTab === 'asset-detail' && window.AssetDetailUI) {
+            window.AssetDetailUI.render();
+          } else if (state.activeTab === 'overview') {
+            renderOverview();
           }
         },
         onToast: showToast
@@ -4914,6 +4991,9 @@
     setupEvents();
     renderAll();
     fetchUsdToIdr(false);
+    if (window.AssetJournalStore && window.AssetJournalStore.fetchBtcIdrPrice) {
+      window.AssetJournalStore.fetchBtcIdrPrice(false);
+    }
     initSupabaseAuth();
     registerSW();
     dismissSplashScreen();
