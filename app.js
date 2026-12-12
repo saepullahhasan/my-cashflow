@@ -1233,10 +1233,12 @@
         const btcAllocated = btcEntry.amount;
         const btcDisplayValue = btcData.totalCombinedValueIdr;
         const btcDelta = btcDisplayValue - btcAllocated;
+        const btcAllocBase = (btcData.totalModalIdr || 0) + (btcData.availableBalanceIdr || 0);
+        const btcAllocPlPct = btcAllocBase > 0 ? (btcData.unrealizedPlIdr || 0) / btcAllocBase : 0;
         btcEntry.amount = btcDisplayValue;
         btcEntry.btcLiveMeta = {
           hasActivePosition: btcData.holdings.length > 0,
-          unrealizedPlPct: btcData.unrealizedPlPct,
+          unrealizedPlPct: btcAllocPlPct,
           unrealizedPlIdr: btcData.unrealizedPlIdr,
           livePriceUsed: btcData.livePriceUsed
         };
