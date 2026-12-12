@@ -2979,29 +2979,41 @@ button, input, select {
     padding: 20px 24px 36px;
   }
 
-  .app-shell[data-active-tab="overview"] .bottom-nav {
-    display: none;
+  .app-shell:not([data-active-tab="overview"]) .app-header {
+    display: block;
   }
 
-  .app-shell:not([data-active-tab="overview"]) {
-    padding-bottom: 92px;
+  .app-shell:not([data-active-tab="overview"]) .main-container {
+    padding-top: 20px;
   }
 
-  .app-shell:not([data-active-tab="overview"]) .bottom-nav {
+  .header-inner {
     display: grid;
-    left: 50%;
-    right: auto;
-    bottom: 16px;
-    transform: translateX(-50%);
-    width: min(440px, calc(100vw - 32px));
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-full);
-    padding: 5px 8px;
-    box-shadow: 0 10px 30px rgba(15, 23, 42, 0.12);
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+  }
+
+  .header-brand {
+    justify-self: start;
+  }
+
+  .header-actions {
+    justify-self: end;
+  }
+
+  .app-shell:not([data-active-tab="overview"]) .header-brand,
+  .app-shell:not([data-active-tab="overview"]) .header-actions {
+    visibility: hidden;
+    pointer-events: none;
+  }
+
+  .bottom-nav {
+    display: none;
   }
 
   .desktop-nav {
     display: inline-flex;
+    justify-self: center;
   }
 
   .view-mode-toggle {
