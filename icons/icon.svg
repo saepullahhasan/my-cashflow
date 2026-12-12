@@ -1,20 +1,35 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
   <defs>
-    <linearGradient id="bg" x1="0%" y1="100%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#1E3A8A"/>
-      <stop offset="58%" stop-color="#2563EB"/>
-      <stop offset="100%" stop-color="#38BDF8"/>
+    <linearGradient id="bg" x1="48" y1="464" x2="464" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1D4ED8"/>
+      <stop offset="52%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#3B82F6"/>
     </linearGradient>
+    <linearGradient id="trend" x1="145" y1="230" x2="365" y2="112" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#93C5FD"/>
+      <stop offset="48%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+    <filter id="dotGlow" x="282" y="32" width="160" height="160" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="20" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
   </defs>
-  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
-  <rect x="128" y="286" width="62" height="114" rx="20" fill="#BFDBFE" fill-opacity="0.86"/>
-  <rect x="225" y="224" width="62" height="176" rx="20" fill="#DBEAFE" fill-opacity="0.94"/>
-  <rect x="322" y="152" width="62" height="248" rx="20" fill="#FFFFFF"/>
-  <polyline points="159,238 256,178 353,108" fill="none" stroke="#93C5FD" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="159" cy="238" r="20" fill="#FFFFFF"/>
-  <circle cx="159" cy="238" r="10" fill="#2563EB"/>
-  <circle cx="256" cy="178" r="20" fill="#FFFFFF"/>
-  <circle cx="256" cy="178" r="10" fill="#2563EB"/>
-  <circle cx="353" cy="108" r="20" fill="#FFFFFF"/>
-  <circle cx="353" cy="108" r="10" fill="#0EA5E9"/>
+  <rect width="512" height="512" rx="124" fill="url(#bg)"/>
+  <rect x="6" y="6" width="500" height="500" rx="118" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="12"/>
+  <rect x="116" y="290" width="68" height="112" rx="22" fill="#DBEAFE" fill-opacity="0.76"/>
+  <rect x="222" y="230" width="68" height="172" rx="22" fill="#EFF6FF" fill-opacity="0.9"/>
+  <rect x="328" y="162" width="68" height="240" rx="22" fill="#FFFFFF"/>
+  <polyline points="150,230 256,178 362,112" stroke="url(#trend)" stroke-width="19" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="150" cy="230" r="25" fill="#FFFFFF"/>
+  <circle cx="150" cy="230" r="12.5" fill="#2563EB"/>
+  <circle cx="256" cy="178" r="25" fill="#FFFFFF"/>
+  <circle cx="256" cy="178" r="12.5" fill="#2563EB"/>
+  <g filter="url(#dotGlow)">
+    <circle cx="362" cy="112" r="28" fill="#FFFFFF"/>
+    <circle cx="362" cy="112" r="14.5" fill="#10B981"/>
+  </g>
 </svg>

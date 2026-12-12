@@ -3531,6 +3531,10 @@
   function dismissSplashScreen() {
     const splash = document.getElementById('splash-screen');
     if (!splash) return;
+    if (document.documentElement.classList.contains('no-splash')) {
+      if (splash.parentNode) splash.parentNode.removeChild(splash);
+      return;
+    }
     const fill = document.getElementById('splash-progress-fill');
     requestAnimationFrame(() => {
       if (fill) fill.classList.add('is-done');

@@ -1,14 +1,14 @@
-const CACHE_NAME = 'my-cashflow-pwa-v23';
+const CACHE_NAME = 'my-cashflow-pwa-v24';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=23',
-  './app.js?v=23',
-  './manifest.webmanifest?v=3',
-  './icons/icon-192.png',
-  './icons/icon-512.png',
-  './icons/apple-touch-icon.png',
-  './icons/icon.svg'
+  './styles.css?v=24',
+  './app.js?v=24',
+  './manifest.webmanifest?v=4',
+  './icons/icon-192.png?v=2',
+  './icons/icon-512.png?v=2',
+  './icons/apple-touch-icon.png?v=2',
+  './icons/icon.svg?v=2'
 ];
 
 self.addEventListener('install', (event) => {

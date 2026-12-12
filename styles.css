@@ -3009,6 +3009,10 @@ button, input, select {
 /* ==========================================================================
    PWA Splash / Loading Screen (Clean Fintech Blue + Emerald)
    ========================================================================== */
+.no-splash .splash-screen {
+  display: none !important;
+}
+
 .splash-screen {
   position: fixed;
   inset: 0;
