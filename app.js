@@ -74,6 +74,14 @@
     selectedChartIdx: null,
     selectedSlices: {},         // monthId -> itemId
     deferredPrompt: null,
+    auth: {
+      ready: false,
+      user: null,
+      busy: false,
+      syncStatus: 'local', // 'local' | 'syncing' | 'synced' | 'offline' | 'error'
+      lastSyncedAt: null,
+      syncError: null
+    },
     fx: {
       rate: null,
       updatedAt: null,
@@ -123,6 +131,7 @@
     } catch (err) {
       // ignore storage errors
     }
+    scheduleCloudSync();
   }
 
   function maskOverviewMoney(text) {
@@ -416,6 +425,483 @@
       }));
     } catch (err) {
       console.warn('Gagal menyimpan localStorage:', err);
+    }
+    scheduleCloudSync();
+  }
+
+  // ==========================================================================
+  // Supabase Auth, Cloud Sync, Auto-Migration & Realtime
+  // ==========================================================================
+
+  const SUPABASE_URL = 'https://yvfwwlzzeplqroywhesu.supabase.co';
+  const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_9aemzwYWlyr_tTIAq_abKQ_hxQNTxHG';
+
+  let supabaseClient = null;
+  let realtimeChannel = null;
+  let cloudSyncTimer = null;
+  let remotePullTimer = null;
+  let isApplyingRemote = false;
+  let isPushingCloud = false;
+  let pendingCloudSync = false;
+  let lastLocalPushAt = 0;
+  let activeAuthUserId = null;
+
+  function getOAuthRedirectUrl() {
+    return window.location.origin + window.location.pathname;
+  }
+
+  function formatSyncTime(iso) {
+    if (!iso) return '';
+    try {
+      const d = new Date(iso);
+      return d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+    } catch (err) {
+      return '';
+    }
+  }
+
+  function isLocalDataUntouchedSeed() {
+    const init = state.initialAssets || createDefaultInitialAssets();
+    const assets = Array.isArray(init.assets) ? init.assets : [];
+    const cash = Number(init.cash) || 0;
+    if (assets.length > 0 || cash !== 0 || init.skipped) return false;
+    if (!Array.isArray(state.months) || state.months.length !== 1) return false;
+    const m = state.months[0];
+    if (!m || !String(m.id || '').endsWith('_init')) return false;
+    if (Array.isArray(m.dailyExpenses) && m.dailyExpenses.length > 0) return false;
+    const inc = Array.isArray(m.income) ? m.income : [];
+    const alloc = Array.isArray(m.allocations) ? m.allocations : [];
+    if (inc.length !== 3 || alloc.length !== 7) return false;
+    return (
+      inc[0] && inc[0].id === 's1_inc_1' && Number(inc[0].amount) === 5000000 &&
+      inc[1] && inc[1].id === 's1_inc_2' && Number(inc[1].amount) === 500000 &&
+      alloc[0] && alloc[0].id === 's1_al_1' && Number(alloc[0].amount) === 1000000 &&
+      alloc[6] && alloc[6].id === 's1_al_7' && Number(alloc[6].amount) === 200000
+    );
+  }
+
+  function mapRemoteMonthToLocal(row) {
+    const year = Math.min(2100, Math.max(2000, parseInt(row.year, 10) || new Date().getFullYear()));
+    const month = Math.min(12, Math.max(1, parseInt(row.month, 10) || (new Date().getMonth() + 1)));
+    return {
+      id: String(row.client_id || row.id || uid()),
+      label: String(row.label || `${MONTH_NAMES[month - 1]} ${year}`),
+      year,
+      month,
+      income: Array.isArray(row.income) ? row.income : [],
+      allocations: Array.isArray(row.allocations) ? row.allocations : [],
+      dailyExpenses: Array.isArray(row.daily_expenses) ? row.daily_expenses : []
+    };
+  }
+
+  function applyRemoteState(remoteSettings, remoteMonthRows) {
+    isApplyingRemote = true;
+    try {
+      if (remoteSettings && typeof remoteSettings === 'object') {
+        state.initialAssets = normalizeInitialAssets(remoteSettings.initial_assets);
+        state.hideBalance = Boolean(remoteSettings.hide_balance);
+        const yr = parseInt(remoteSettings.sim_years, 10);
+        if (isFinite(yr)) state.sim.years = Math.min(30, Math.max(1, yr));
+        const cg = parseFloat(remoteSettings.sim_cagr);
+        if (isFinite(cg)) state.sim.cagr = Math.min(30, Math.max(1, Math.round(cg * 10) / 10));
+        if (typeof remoteSettings.fx_custom_url === 'string' && remoteSettings.fx_custom_url.trim().startsWith('https://')) {
+          state.fx.customUrl = remoteSettings.fx_custom_url.trim();
+        }
+        try {
+          localStorage.setItem(HIDE_BALANCE_STORAGE_KEY, state.hideBalance ? '1' : '0');
+          localStorage.setItem(SIM_PREFS_STORAGE_KEY, JSON.stringify({
+            years: state.sim.years,
+            cagr: state.sim.cagr
+          }));
+        } catch (err) {}
+      }
+
+      if (Array.isArray(remoteMonthRows) && remoteMonthRows.length > 0) {
+        state.months = remoteMonthRows.map(mapRemoteMonthToLocal);
+        cleanLegacySeedNotes(state.months);
+        const stillExists = state.selectedMonthId === INITIAL_ASSETS_TAB_ID
+          || state.months.some((m) => m.id === state.selectedMonthId);
+        if (!stillExists) {
+          state.selectedMonthId = getDefaultCashflowTargetId();
+        }
+      }
+
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({
+          months: state.months,
+          initialAssets: state.initialAssets,
+          selectedMonthId: state.selectedMonthId
+        }));
+      } catch (err) {}
+    } finally {
+      isApplyingRemote = false;
+    }
+    renderAll();
+  }
+
+  function scheduleCloudSync() {
+    if (!supabaseClient || !state.auth.user || isApplyingRemote) return;
+    pendingCloudSync = true;
+    if (cloudSyncTimer) clearTimeout(cloudSyncTimer);
+    cloudSyncTimer = setTimeout(() => {
+      cloudSyncTimer = null;
+      pushStateToCloud();
+    }, 450);
+  }
+
+  async function pushStateToCloud(opts = {}) {
+    if (!supabaseClient || !state.auth.user) return false;
+    if (isPushingCloud) {
+      pendingCloudSync = true;
+      return false;
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      pendingCloudSync = true;
+      state.auth.syncStatus = 'offline';
+      if (state.activeTab === 'data') renderDataTab();
+      return false;
+    }
+
+    isPushingCloud = true;
+    pendingCloudSync = false;
+    state.auth.syncStatus = 'syncing';
+    state.auth.syncError = null;
+    if (state.activeTab === 'data') renderDataTab();
+
+    try {
+      const userId = state.auth.user.id;
+      const nowYear = new Date().getFullYear();
+      const nowMonth = new Date().getMonth() + 1;
+
+      const settingsPayload = {
+        user_id: userId,
+        initial_assets: normalizeInitialAssets(state.initialAssets),
+        hide_balance: Boolean(state.hideBalance),
+        sim_years: Math.min(30, Math.max(1, Math.round(Number(state.sim.years) || 10))),
+        sim_cagr: Math.min(30, Math.max(1, Math.round((Number(state.sim.cagr) || 10) * 10) / 10)),
+        fx_custom_url: state.fx.customUrl && state.fx.customUrl !== DEFAULT_FX_URL ? state.fx.customUrl : null
+      };
+
+      const { error: settingsErr } = await supabaseClient
+        .from('user_settings')
+        .upsert(settingsPayload, { onConflict: 'user_id' });
+      if (settingsErr) throw settingsErr;
+
+      const monthRows = (Array.isArray(state.months) ? state.months : []).map((m) => {
+        const y = Math.min(2100, Math.max(2000, parseInt(m.year, 10) || nowYear));
+        const mo = Math.min(12, Math.max(1, parseInt(m.month, 10) || nowMonth));
+        return {
+          user_id: userId,
+          client_id: String(m.id || uid()),
+          label: String(m.label || `${MONTH_NAMES[mo - 1]} ${y}`),
+          year: y,
+          month: mo,
+          income: Array.isArray(m.income) ? m.income : [],
+          allocations: Array.isArray(m.allocations) ? m.allocations : [],
+          daily_expenses: Array.isArray(m.dailyExpenses) ? m.dailyExpenses : []
+        };
+      });
+
+      if (monthRows.length > 0) {
+        const { error: monthsErr } = await supabaseClient
+          .from('monthly_cashflows')
+          .upsert(monthRows, { onConflict: 'user_id,client_id' });
+        if (monthsErr) throw monthsErr;
+      }
+
+      // Remove months from cloud that were deleted locally
+      const { data: existingRows, error: listErr } = await supabaseClient
+        .from('monthly_cashflows')
+        .select('client_id')
+        .eq('user_id', userId);
+      if (!listErr && Array.isArray(existingRows)) {
+        const currentIds = new Set(monthRows.map((r) => r.client_id));
+        const staleIds = existingRows
+          .map((r) => r.client_id)
+          .filter((cid) => !currentIds.has(cid));
+        if (staleIds.length > 0) {
+          await supabaseClient
+            .from('monthly_cashflows')
+            .delete()
+            .eq('user_id', userId)
+            .in('client_id', staleIds);
+        }
+      }
+
+      lastLocalPushAt = Date.now();
+      state.auth.syncStatus = 'synced';
+      state.auth.lastSyncedAt = new Date().toISOString();
+      state.auth.syncError = null;
+      if (opts.toast) showToast(opts.toast);
+      return true;
+    } catch (err) {
+      console.warn('Gagal sinkronisasi ke Supabase:', err);
+      pendingCloudSync = true;
+      state.auth.syncStatus = (typeof navigator !== 'undefined' && navigator.onLine === false) ? 'offline' : 'error';
+      state.auth.syncError = (err && err.message) ? err.message : 'Gagal menyinkronkan data';
+      if (opts.showErrorToast) showToast('Sinkronisasi tertunda — data tetap tersimpan lokal');
+      return false;
+    } finally {
+      isPushingCloud = false;
+      if (state.activeTab === 'data') renderDataTab();
+      if (pendingCloudSync && typeof navigator !== 'undefined' && navigator.onLine !== false && state.auth.syncStatus === 'synced') {
+        scheduleCloudSync();
+      }
+    }
+  }
+
+  async function pullStateFromCloud(opts = {}) {
+    if (!supabaseClient || !state.auth.user) return;
+    const userId = state.auth.user.id;
+    state.auth.syncStatus = 'syncing';
+    state.auth.syncError = null;
+    if (state.activeTab === 'data') renderDataTab();
+
+    try {
+      const [settingsRes, monthsRes] = await Promise.all([
+        supabaseClient
+          .from('user_settings')
+          .select('*')
+          .eq('user_id', userId)
+          .maybeSingle(),
+        supabaseClient
+          .from('monthly_cashflows')
+          .select('*')
+          .eq('user_id', userId)
+          .order('year', { ascending: true })
+          .order('month', { ascending: true })
+          .order('created_at', { ascending: true })
+      ]);
+
+      if (settingsRes.error) throw settingsRes.error;
+      if (monthsRes.error) throw monthsRes.error;
+
+      const remoteSettings = settingsRes.data || null;
+      const remoteMonths = Array.isArray(monthsRes.data) ? monthsRes.data : [];
+      const cloudHasData = Boolean(remoteSettings) || remoteMonths.length > 0;
+
+      if (cloudHasData) {
+        applyRemoteState(remoteSettings, remoteMonths);
+        state.auth.syncStatus = 'synced';
+        state.auth.lastSyncedAt = new Date().toISOString();
+        if (opts.isInitialLogin) {
+          showToast('Data berhasil disinkronkan dari cloud');
+        } else if (opts.manual) {
+          showToast('Data cloud sudah terbaru');
+        }
+      } else {
+        // Cloud is empty: migrate existing local data (or initialize with current state)
+        const hadRealLocalData = !isLocalDataUntouchedSeed();
+        await pushStateToCloud({
+          toast: hadRealLocalData
+            ? 'Data lokal Anda berhasil dimigrasi ke cloud'
+            : 'Akun Google terhubung ke cloud'
+        });
+      }
+    } catch (err) {
+      console.warn('Gagal memuat data dari Supabase:', err);
+      state.auth.syncStatus = (typeof navigator !== 'undefined' && navigator.onLine === false) ? 'offline' : 'error';
+      state.auth.syncError = (err && err.message) ? err.message : 'Gagal memuat data cloud';
+      if (opts.manual) showToast('Gagal terhubung ke cloud — menampilkan data lokal');
+    } finally {
+      if (state.activeTab === 'data') renderDataTab();
+    }
+  }
+
+  function unsubscribeRealtime() {
+    if (realtimeChannel && supabaseClient) {
+      try {
+        supabaseClient.removeChannel(realtimeChannel);
+      } catch (err) {}
+    }
+    realtimeChannel = null;
+  }
+
+  function subscribeRealtime(userId) {
+    unsubscribeRealtime();
+    if (!supabaseClient || !userId) return;
+
+    const onRemoteChange = () => {
+      // Ignore echoes immediately following our own push
+      if (Date.now() - lastLocalPushAt < 1800 || isPushingCloud) return;
+      if (remotePullTimer) clearTimeout(remotePullTimer);
+      remotePullTimer = setTimeout(() => {
+        remotePullTimer = null;
+        if (state.auth.user && state.auth.user.id === userId) {
+          pullStateFromCloud({ isInitialLogin: false, manual: false });
+        }
+      }, 400);
+    };
+
+    realtimeChannel = supabaseClient
+      .channel(`cashflow_sync_${userId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'user_settings', filter: `user_id=eq.${userId}` },
+        onRemoteChange
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'monthly_cashflows', filter: `user_id=eq.${userId}` },
+        onRemoteChange
+      )
+      .subscribe();
+  }
+
+  function cleanAuthUrlParams() {
+    try {
+      const url = new URL(window.location.href);
+      const hasOAuthParams = url.searchParams.has('code')
+        || url.searchParams.has('error')
+        || (url.hash && (url.hash.includes('access_token=') || url.hash.includes('refresh_token=')));
+      if (hasOAuthParams) {
+        window.history.replaceState({}, document.title, url.pathname);
+      }
+    } catch (err) {}
+  }
+
+  async function handleSignedInUser(user) {
+    if (!user) return;
+    const isNewSession = activeAuthUserId !== user.id;
+    activeAuthUserId = user.id;
+    state.auth.user = user;
+    state.auth.busy = false;
+    state.auth.ready = true;
+    cleanAuthUrlParams();
+    if (state.activeTab === 'data') renderDataTab();
+
+    if (isNewSession) {
+      await pullStateFromCloud({ isInitialLogin: true });
+      subscribeRealtime(user.id);
+    }
+  }
+
+  async function signInWithGoogle() {
+    if (!supabaseClient) {
+      showToast('Koneksi cloud belum tersedia (cek koneksi internet)');
+      return;
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      showToast('Butuh koneksi internet untuk login dengan Google');
+      return;
+    }
+    state.auth.busy = true;
+    if (state.activeTab === 'data') renderDataTab();
+    try {
+      const { error } = await supabaseClient.auth.signInWithOAuth({
+        provider: 'google',
+        options: {
+          redirectTo: getOAuthRedirectUrl(),
+          queryParams: { prompt: 'select_account' }
+        }
+      });
+      if (error) throw error;
+    } catch (err) {
+      console.warn('Google login error:', err);
+      state.auth.busy = false;
+      if (state.activeTab === 'data') renderDataTab();
+      showToast('Gagal membuka login Google. Coba lagi.');
+    }
+  }
+
+  async function signOutFromGoogle() {
+    if (!supabaseClient) return;
+    if (cloudSyncTimer) {
+      clearTimeout(cloudSyncTimer);
+      cloudSyncTimer = null;
+    }
+    unsubscribeRealtime();
+    pendingCloudSync = false;
+    state.auth.busy = true;
+    if (state.activeTab === 'data') renderDataTab();
+
+    try {
+      await supabaseClient.auth.signOut();
+    } catch (err) {
+      console.warn('Logout error:', err);
+    }
+
+    activeAuthUserId = null;
+    state.auth.user = null;
+    state.auth.busy = false;
+    state.auth.syncStatus = 'local';
+    state.auth.lastSyncedAt = null;
+    state.auth.syncError = null;
+
+    // Reset local device state so private financial data isn't left behind on shared devices
+    isApplyingRemote = true;
+    try {
+      localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem(HIDE_BALANCE_STORAGE_KEY);
+      localStorage.removeItem(SIM_PREFS_STORAGE_KEY);
+    } catch (err) {}
+    state.hideBalance = false;
+    state.sim.years = 10;
+    state.sim.cagr = 10;
+    state.sim.customInitial = null;
+    state.sim.customMonthly = null;
+    state.sim.selectedYear = null;
+    state.months = createSeedData();
+    state.initialAssets = createDefaultInitialAssets();
+    state.selectedMonthId = getDefaultCashflowTargetId();
+    state.selectedChartIdx = state.months.length - 1;
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({
+        months: state.months,
+        initialAssets: state.initialAssets,
+        selectedMonthId: state.selectedMonthId
+      }));
+    } catch (err) {}
+    isApplyingRemote = false;
+
+    renderAll();
+    showToast('Berhasil keluar — data lokal perangkat dibersihkan');
+  }
+
+  async function initSupabaseAuth() {
+    if (!window.supabase || typeof window.supabase.createClient !== 'function') {
+      state.auth.ready = true;
+      state.auth.syncStatus = 'local';
+      if (state.activeTab === 'data') renderDataTab();
+      return;
+    }
+
+    try {
+      supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
+        auth: {
+          persistSession: true,
+          autoRefreshToken: true,
+          detectSessionInUrl: true,
+          flowType: 'pkce'
+        }
+      });
+
+      supabaseClient.auth.onAuthStateChange((event, session) => {
+        if (session && session.user) {
+          handleSignedInUser(session.user);
+        } else if (event === 'SIGNED_OUT') {
+          activeAuthUserId = null;
+          unsubscribeRealtime();
+          state.auth.user = null;
+          state.auth.syncStatus = 'local';
+          state.auth.ready = true;
+          if (state.activeTab === 'data') renderDataTab();
+        }
+      });
+
+      const { data, error } = await supabaseClient.auth.getSession();
+      if (!error && data && data.session && data.session.user) {
+        await handleSignedInUser(data.session.user);
+      } else {
+        state.auth.ready = true;
+        state.auth.syncStatus = 'local';
+        if (state.activeTab === 'data') renderDataTab();
+      }
+    } catch (err) {
+      console.warn('Supabase init error:', err);
+      state.auth.ready = true;
+      state.auth.syncStatus = 'local';
+      if (state.activeTab === 'data') renderDataTab();
     }
   }
 
@@ -2777,6 +3263,92 @@
     `;
   }
 
+  function renderAuthCard() {
+    const user = state.auth.user;
+    const status = state.auth.syncStatus;
+
+    let badgeClass = 'is-local';
+    let badgeText = 'Mode Lokal';
+    if (user) {
+      if (status === 'syncing') {
+        badgeClass = 'is-syncing';
+        badgeText = 'Menyinkronkan...';
+      } else if (status === 'synced') {
+        badgeClass = 'is-synced';
+        badgeText = 'Tersinkron Cloud';
+      } else if (status === 'offline') {
+        badgeClass = 'is-offline';
+        badgeText = 'Offline (Antre Sync)';
+      } else if (status === 'error') {
+        badgeClass = 'is-error';
+        badgeText = 'Gagal Sync';
+      } else {
+        badgeClass = 'is-synced';
+        badgeText = 'Terhubung';
+      }
+    }
+
+    if (user) {
+      const meta = user.user_metadata || {};
+      const displayName = meta.full_name || meta.name || (user.email ? user.email.split('@')[0] : 'Pengguna');
+      const email = user.email || '';
+      const avatarUrl = meta.avatar_url || meta.picture || '';
+      const initial = String(displayName || 'U').trim().charAt(0).toUpperCase();
+      const lastSync = formatSyncTime(state.auth.lastSyncedAt);
+
+      return `
+        <section class="card">
+          <div class="section-head">
+            <h2 class="section-title">Akun &amp; Sinkronisasi Cloud</h2>
+            <span class="auth-status-badge ${badgeClass}">${escapeHtml(badgeText)}</span>
+          </div>
+          <div class="auth-profile-row">
+            ${avatarUrl
+              ? `<img class="auth-avatar" src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(displayName)}" referrerpolicy="no-referrer" />`
+              : `<span class="auth-avatar" aria-hidden="true">${escapeHtml(initial)}</span>`
+            }
+            <div class="auth-profile-info">
+              <p class="auth-profile-name">${escapeHtml(displayName)}</p>
+              <p class="auth-profile-email">${escapeHtml(email)}</p>
+            </div>
+          </div>
+          <p class="auth-sync-meta">
+            Data otomatis tersinkron secara realtime dan dilindungi RLS (hanya akun Anda yang dapat mengakses).${lastSync ? ` Terakhir sinkron: <strong>${escapeHtml(lastSync)}</strong>.` : ''}
+          </p>
+          <div class="auth-actions-row">
+            <button class="btn-secondary" data-action="sync-cloud-now" ${status === 'syncing' || state.auth.busy ? 'disabled' : ''}>
+              ${status === 'syncing' ? 'Menyinkronkan...' : 'Sinkronkan Sekarang'}
+            </button>
+            <button class="btn-danger-soft" data-action="google-logout" ${state.auth.busy ? 'disabled' : ''}>
+              Keluar (Logout)
+            </button>
+          </div>
+        </section>
+      `;
+    }
+
+    return `
+      <section class="card">
+        <div class="section-head">
+          <h2 class="section-title">Akun &amp; Sinkronisasi Cloud</h2>
+          <span class="auth-status-badge ${badgeClass}">${escapeHtml(badgeText)}</span>
+        </div>
+        <p style="margin:0 0 12px;color:var(--ink-secondary);font-size:13px;">
+          Masuk dengan Google untuk menyimpan &amp; menyinkronkan data keuangan Anda secara realtime antar perangkat. Data lokal yang sudah Anda catat akan otomatis dimigrasi saat pertama kali login.
+        </p>
+        <button class="btn-google-login" data-action="google-login" ${state.auth.busy ? 'disabled' : ''}>
+          <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
+            <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
+            <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
+            <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
+            <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
+          </svg>
+          <span>${state.auth.busy ? 'Menghubungkan ke Google...' : 'Masuk dengan Google'}</span>
+        </button>
+      </section>
+    `;
+  }
+
   function renderDataTab() {
     const root = document.getElementById('view-data');
     const storageBytes = new Blob([localStorage.getItem(STORAGE_KEY) || '']).size;
@@ -2784,6 +3356,8 @@
 
     root.innerHTML = `
       <div class="stack-md">
+        ${renderAuthCard()}
+
         <section class="card">
           <div class="section-head">
             <h2 class="section-title">Penyimpanan Lokal &amp; PWA Offline</h2>
@@ -4104,7 +4678,37 @@
         try {
           localStorage.setItem(HIDE_BALANCE_STORAGE_KEY, state.hideBalance ? '1' : '0');
         } catch (err) {}
+        scheduleCloudSync();
         renderOverview();
+      } else if (action === 'google-login') {
+        signInWithGoogle();
+      } else if (action === 'sync-cloud-now') {
+        if (state.auth.user) {
+          if (pendingCloudSync) {
+            pushStateToCloud({ toast: 'Data berhasil disinkronkan ke cloud', showErrorToast: true });
+          } else {
+            pullStateFromCloud({ manual: true });
+          }
+        }
+      } else if (action === 'google-logout') {
+        openModal(`
+          <div class="sheet-handle"></div>
+          <div class="sheet-head">
+            <h3 class="sheet-title">Keluar dari Akun Google?</h3>
+            <button class="icon-btn" data-action="close-modal">&times;</button>
+          </div>
+          <p style="margin:0;color:var(--ink-secondary);font-size:13.5px;">
+            Data Anda tetap tersimpan aman di cloud. Untuk menjaga privasi, data lokal di perangkat ini akan dibersihkan setelah keluar.
+          </p>
+          <div class="sheet-footer">
+            <button type="button" class="btn-secondary" data-action="close-modal">Batal</button>
+            <button type="button" class="btn-danger-soft" id="confirm-google-logout" style="flex:1">Ya, Keluar</button>
+          </div>
+        `);
+        document.getElementById('confirm-google-logout').addEventListener('click', () => {
+          closeModal();
+          signOutFromGoogle();
+        });
       } else if (action === 'refresh-fx') {
         fetchUsdToIdr(true);
       } else if (action === 'install-pwa' && state.deferredPrompt) {
@@ -4160,6 +4764,13 @@
 
     window.addEventListener('online', () => {
       fetchUsdToIdr(false);
+      if (state.auth.user) {
+        if (pendingCloudSync) {
+          pushStateToCloud({ toast: 'Kembali online — data tersinkron ke cloud' });
+        } else {
+          pullStateFromCloud({ isInitialLogin: false, manual: false });
+        }
+      }
     });
 
     window.addEventListener('beforeinstallprompt', (e) => {
@@ -4220,6 +4831,7 @@
     setupEvents();
     renderAll();
     fetchUsdToIdr(false);
+    initSupabaseAuth();
     registerSW();
     dismissSplashScreen();
   }

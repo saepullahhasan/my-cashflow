@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kebijakan Privasi — My Cashflow</title>
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg?v=2" />
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --ink: #0f172a;
+      --muted: #475569;
+      --border: #e2e8f0;
+      --accent: #2563eb;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px 16px 48px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.65;
+    }
+    main {
+      max-width: 720px;
+      margin: 0 auto;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 28px 24px;
+    }
+    h1 { margin: 0 0 6px; font-size: 24px; }
+    .updated { margin: 0 0 24px; color: var(--muted); font-size: 13px; }
+    h2 { margin: 22px 0 8px; font-size: 16px; }
+    p, li { color: var(--muted); font-size: 14.5px; }
+    ul { padding-left: 20px; margin: 8px 0; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .back { display: inline-block; margin-top: 24px; font-weight: 600; font-size: 14px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Kebijakan Privasi — My Cashflow</h1>
+    <p class="updated">Terakhir diperbarui: 12 Desember 2026</p>
+
+    <p>
+      <strong>My Cashflow</strong> adalah aplikasi pencatat arus kas bulanan dan alokasi aset pribadi.
+      Kami menghargai privasi Anda dan berkomitmen melindungi data keuangan pribadi yang Anda catat.
+    </p>
+
+    <h2>1. Data yang Kami Kumpulkan</h2>
+    <ul>
+      <li><strong>Informasi Akun Google (opsional):</strong> Jika Anda memilih masuk dengan Google, kami hanya menggunakan nama, alamat email, dan foto profil dasar untuk mengidentifikasi akun Anda.</li>
+      <li><strong>Data Keuangan Pribadi:</strong> Catatan pemasukan, alokasi dana, pengeluaran harian, aset awal, serta preferensi aplikasi yang Anda masukkan sendiri.</li>
+    </ul>
+
+    <h2>2. Penyimpanan &amp; Keamanan Data</h2>
+    <ul>
+      <li>Sebelum login, seluruh data disimpan secara lokal di perangkat Anda (<code>localStorage</code>).</li>
+      <li>Setelah login dengan Google, data disinkronkan secara terenkripsi ke database cloud (Supabase) dengan perlindungan <strong>Row Level Security (RLS)</strong> sehingga hanya akun Anda sendiri yang dapat membaca dan mengubah data Anda.</li>
+      <li>Kami tidak pernah menjual, menyewakan, atau membagikan data keuangan Anda kepada pihak ketiga.</li>
+    </ul>
+
+    <h2>3. Kendali Pengguna</h2>
+    <p>
+      Anda dapat mengekspor data Anda kapan saja melalui fitur Export JSON/CSV di tab Akun, keluar (Logout) dari perangkat kapan saja, atau meminta penghapusan akun dengan menghubungi kami.
+    </p>
+
+    <h2>4. Kontak</h2>
+    <p>
+      Jika Anda memiliki pertanyaan mengenai kebijakan privasi ini, silakan hubungi:
+      <a href="mailto:mycashflow121206@gmail.com">mycashflow121206@gmail.com</a>.
+    </p>
+
+    <a class="back" href="./">&larr; Kembali ke My Cashflow</a>
+  </main>
+</body>
+</html>
