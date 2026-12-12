@@ -80,7 +80,39 @@
   };
 
   const HIDE_BALANCE_STORAGE_KEY = 'my_cashflow_hide_balance_v1';
+  const SIM_PREFS_STORAGE_KEY = 'my_cashflow_sim_prefs_v1';
   const MASKED_NOMINAL = 'Rp ••••••••';
+
+  function loadSimPrefs() {
+    try {
+      const raw = localStorage.getItem(SIM_PREFS_STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        const yr = parseInt(parsed.years, 10);
+        if (isFinite(yr)) {
+          state.sim.years = Math.min(30, Math.max(1, yr));
+        }
+        const cg = parseFloat(parsed.cagr);
+        if (isFinite(cg)) {
+          state.sim.cagr = Math.min(30, Math.max(1, Math.round(cg * 10) / 10));
+        }
+      }
+    } catch (err) {
+      // ignore storage errors
+    }
+  }
+
+  function saveSimPrefs() {
+    try {
+      localStorage.setItem(SIM_PREFS_STORAGE_KEY, JSON.stringify({
+        years: state.sim.years,
+        cagr: state.sim.cagr
+      }));
+    } catch (err) {
+      // ignore storage errors
+    }
+  }
 
   function maskOverviewMoney(text) {
     return state.hideBalance ? MASKED_NOMINAL : text;
@@ -1532,6 +1564,7 @@
     yearsRange.addEventListener('input', () => {
       const yr = Math.min(30, Math.max(1, parseInt(yearsRange.value, 10) || 10));
       state.sim.years = yr;
+      saveSimPrefs();
       if (state.sim.selectedYear != null && state.sim.selectedYear > yr) {
         state.sim.selectedYear = null;
       }
@@ -1550,6 +1583,7 @@
       }
       const clamped = Math.min(30, Math.max(1, yr));
       state.sim.years = clamped;
+      saveSimPrefs();
       if (state.sim.selectedYear != null && state.sim.selectedYear > clamped) {
         state.sim.selectedYear = null;
       }
@@ -1560,6 +1594,7 @@
     yearsInput.addEventListener('blur', () => {
       const yr = Math.min(30, Math.max(1, parseInt(yearsInput.value.replace(/[^\d]/g, ''), 10) || 10));
       state.sim.years = yr;
+      saveSimPrefs();
       yearsInput.value = String(yr);
       yearsRange.value = String(yr);
       setRangePct(yearsRange, yr, 1, 30);
@@ -1569,6 +1604,7 @@
     cagrRange.addEventListener('input', () => {
       const cg = Math.min(30, Math.max(1, parseFloat(cagrRange.value) || 10));
       state.sim.cagr = cg;
+      saveSimPrefs();
       cagrInput.value = Number.isInteger(cg) ? String(cg) : cg.toFixed(1).replace('.', ',');
       setRangePct(cagrRange, cg, 1, 30);
       updateSimOutputsDOM(summary);
@@ -1585,6 +1621,7 @@
       }
       const clamped = Math.min(30, Math.max(1, Math.round(cg * 10) / 10));
       state.sim.cagr = clamped;
+      saveSimPrefs();
       cagrRange.value = String(clamped);
       setRangePct(cagrRange, clamped, 1, 30);
       updateSimOutputsDOM(summary);
@@ -1594,6 +1631,7 @@
       const parsed = parseFloat(norm);
       const cg = isFinite(parsed) ? Math.min(30, Math.max(1, Math.round(parsed * 10) / 10)) : 10;
       state.sim.cagr = cg;
+      saveSimPrefs();
       cagrInput.value = Number.isInteger(cg) ? String(cg) : cg.toFixed(1).replace('.', ',');
       cagrRange.value = String(cg);
       setRangePct(cagrRange, cg, 1, 30);
@@ -1604,6 +1642,7 @@
       resetBtn.addEventListener('click', () => {
         state.sim.years = 10;
         state.sim.cagr = 10;
+        saveSimPrefs();
         state.sim.customInitial = null;
         state.sim.customMonthly = null;
         state.sim.selectedYear = null;
@@ -3615,6 +3654,7 @@
       // ignore storage errors
     }
     loadState();
+    loadSimPrefs();
     loadFxCache();
     setupEvents();
     renderAll();
