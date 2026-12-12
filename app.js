@@ -2623,6 +2623,40 @@
   };
   const ALL_ALLOC_PRESET_NAMES = Object.values(ALLOC_NAME_PRESETS).flat();
 
+  function bindMathOpButtons(inputEl, onUpdate) {
+    if (!inputEl) return;
+    const row = inputEl.closest('.amount-input-row');
+    if (!row) return;
+    row.querySelectorAll('[data-math-op]').forEach((btn) => {
+      const applyOp = () => {
+        const op = btn.dataset.mathOp;
+        const cur = inputEl.value.trim();
+        if (!cur) {
+          if (op === '-') inputEl.value = '-';
+        } else if (/[+-]$/.test(cur)) {
+          inputEl.value = cur.slice(0, -1) + op;
+        } else {
+          inputEl.value = cur + op;
+        }
+        inputEl.focus();
+        const len = inputEl.value.length;
+        try { inputEl.setSelectionRange(len, len); } catch (_) {}
+        if (typeof onUpdate === 'function') onUpdate();
+      };
+      // Prevent blur on pointerdown so the phone's numeric keyboard stays open
+      btn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        applyOp();
+      });
+      btn.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          applyOp();
+        }
+      });
+    });
+  }
+
   function openItemEditor(monthId, section, itemId = null) {
     const month = state.months.find((m) => m.id === monthId);
     if (!month) return;
@@ -2680,9 +2714,15 @@
 
         <div class="field">
           <label for="f-amount">Nominal (Rp) — mendukung hitung cepat (+ / -)</label>
-          <input id="f-amount" class="input-control tabular" type="text" inputmode="numeric"
-            placeholder="Contoh: 1500000 atau 500000-300000"
-            value="${escapeHtml(initialAmount)}" />
+          <div class="amount-input-row">
+            <input id="f-amount" class="input-control tabular" type="text" inputmode="numeric"
+              placeholder="Contoh: 1500000 atau 500000-300000"
+              value="${escapeHtml(initialAmount)}" />
+            <div class="math-op-group">
+              <button type="button" class="math-op-btn is-plus" data-math-op="+" aria-label="Tambah (+)">+</button>
+              <button type="button" class="math-op-btn is-minus" data-math-op="-" aria-label="Kurang (-)">&minus;</button>
+            </div>
+          </div>
           <div class="math-preview">
             <span>Hasil tersimpan:</span>
             <strong id="f-amount-preview" class="tabular">${escapeHtml(formatRp(existing ? existing.amount : 0))}</strong>
@@ -2808,6 +2848,7 @@
       }
     };
     amountInput.addEventListener('input', updatePreview);
+    bindMathOpButtons(amountInput, updatePreview);
 
     document.querySelectorAll('[data-quick-add]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -3277,9 +3318,15 @@
 
         <div class="field">
           <label for="d-amount">Nominal (Rp) — otomatis memotong Sisa Kas</label>
-          <input id="d-amount" class="input-control tabular" type="text" inputmode="numeric" required
-            placeholder="Contoh: 25000 atau 15000+10000"
-            value="${escapeHtml(initialAmount)}" />
+          <div class="amount-input-row">
+            <input id="d-amount" class="input-control tabular" type="text" inputmode="numeric" required
+              placeholder="Contoh: 25000 atau 15000+10000"
+              value="${escapeHtml(initialAmount)}" />
+            <div class="math-op-group">
+              <button type="button" class="math-op-btn is-plus" data-math-op="+" aria-label="Tambah (+)">+</button>
+              <button type="button" class="math-op-btn is-minus" data-math-op="-" aria-label="Kurang (-)">&minus;</button>
+            </div>
+          </div>
           <div class="math-preview">
             <span>Sisa Kas setelah ini:</span>
             <strong id="d-sisa-preview" class="tabular">${escapeHtml(formatRp(availableBeforeThis - (existing ? (Number(existing.amount) || 0) : 0)))}</strong>
@@ -3339,6 +3386,7 @@
       sisaPreview.style.color = nextSisa < 0 ? 'var(--danger)' : (nextSisa > 0 ? 'var(--success)' : 'var(--blue-primary)');
     };
     amountInput.addEventListener('input', updateSisaPreview);
+    bindMathOpButtons(amountInput, updateSisaPreview);
     updateSisaPreview();
 
     document.querySelectorAll('[data-d-add]').forEach((btn) => {

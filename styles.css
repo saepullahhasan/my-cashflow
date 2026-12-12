@@ -2249,6 +2249,68 @@ button, input, select {
   font-weight: 800;
 }
 
+.amount-input-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.amount-input-row .input-control {
+  flex: 1;
+  min-width: 0;
+}
+
+.math-op-group {
+  display: inline-flex;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.math-op-btn {
+  width: 40px;
+  min-height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  color: var(--ink-primary);
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.12s ease;
+}
+
+.math-op-btn.is-plus {
+  border-color: rgba(16, 185, 129, 0.35);
+  background: rgba(16, 185, 129, 0.08);
+  color: #059669;
+}
+
+.math-op-btn.is-plus:hover {
+  border-color: #10B981;
+  background: rgba(16, 185, 129, 0.15);
+}
+
+.math-op-btn.is-minus {
+  border-color: rgba(239, 68, 68, 0.35);
+  background: rgba(239, 68, 68, 0.08);
+  color: #DC2626;
+}
+
+.math-op-btn.is-minus:hover {
+  border-color: #EF4444;
+  background: rgba(239, 68, 68, 0.15);
+}
+
+.math-op-btn:active {
+  transform: scale(0.94);
+}
+
 .quick-chips {
   display: flex;
   flex-wrap: wrap;
