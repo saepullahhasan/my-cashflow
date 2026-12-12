@@ -2542,15 +2542,19 @@
   function openModal(html) {
     const backdrop = document.getElementById('modal-backdrop');
     const content = document.getElementById('modal-content');
+    const shell = document.querySelector('.app-shell');
     content.innerHTML = html;
     backdrop.classList.add('open');
     document.body.style.overflow = 'hidden';
+    if (shell) shell.style.overflow = 'hidden';
   }
 
   function closeModal() {
     const backdrop = document.getElementById('modal-backdrop');
+    const shell = document.querySelector('.app-shell');
     backdrop.classList.remove('open');
     document.body.style.overflow = '';
+    if (shell) shell.style.overflow = '';
   }
 
   function openItemEditor(monthId, section, itemId = null) {
@@ -3357,6 +3361,16 @@
   function setupEvents() {
     document.addEventListener('click', (e) => {
       // Tab navigation
+      const scrollAppToTop = () => {
+        const shell = document.querySelector('.app-shell');
+        if (shell && shell.scrollTop > 0) {
+          shell.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+        if (window.scrollY > 0) {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+      };
+
       const tabBtn = e.target.closest('[data-tab]');
       if (tabBtn) {
         const nextTab = tabBtn.dataset.tab;
@@ -3370,7 +3384,7 @@
           }
         }
         renderAll(renderOpts);
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+        scrollAppToTop();
         return;
       }
 
@@ -3417,12 +3431,12 @@
         if (curMonth) state.selectedMonthId = curMonth.id;
         state.activeTab = 'cashflow';
         renderAll({ focusMonthId: curMonth ? curMonth.id : null });
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+        scrollAppToTop();
       } else if (action === 'open-month') {
         state.selectedMonthId = actionEl.dataset.monthId;
         state.activeTab = 'cashflow';
         renderAll({ focusMonthId: actionEl.dataset.monthId });
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+        scrollAppToTop();
       } else if (action === 'select-month') {
         state.selectedMonthId = actionEl.dataset.monthId;
         if (state.cashflowViewMode === 'grid' && scrollCashflowToMonth(actionEl.dataset.monthId)) return;
