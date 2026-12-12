@@ -1302,6 +1302,32 @@
       }
     });
 
+    // Sync RDPU CAGR valuation (Saldo Tersedia + Total Nilai Estimasi RDPU Aktif) & Sisa Kas transfer
+    const rdpuEntry = byInstrument.get('RDPU');
+    if (rdpuEntry && window.AssetJournalStore) {
+      const rdpuData = window.AssetJournalStore.computeAssetPortfolio('RDPU', state.fx.rate, {
+        allocatedIdr: rdpuEntry.amount
+      });
+      if (rdpuData.transactions.length > 0) {
+        const rdpuAllocated = rdpuEntry.amount;
+        const rdpuDisplayValue = rdpuData.totalCombinedValueIdr;
+        const rdpuDelta = rdpuDisplayValue - rdpuAllocated;
+        const rdpuAllocBase = (rdpuData.totalModalIdr || 0) + (rdpuData.availableBalanceIdr || 0);
+        const rdpuAllocPlPct = rdpuAllocBase > 0 ? (rdpuData.unrealizedPlIdr || 0) / rdpuAllocBase : 0;
+        rdpuEntry.amount = rdpuDisplayValue;
+        rdpuEntry.btcLiveMeta = {
+          hasActivePosition: rdpuData.holdings.length > 0,
+          unrealizedPlPct: rdpuAllocPlPct,
+          unrealizedPlIdr: rdpuData.unrealizedPlIdr,
+          livePriceUsed: false
+        };
+        if (rdpuData.withdrawnToCashIdr > 0) {
+          totalCashWithInitial += rdpuData.withdrawnToCashIdr;
+        }
+        cumulative += (rdpuDelta + rdpuData.withdrawnToCashIdr);
+      }
+    }
+
     const instruments = Array.from(byInstrument.values())
       .filter((inst) => inst.amount > 0 || (inst.btcLiveMeta && inst.btcLiveMeta.hasActivePosition));
 

@@ -250,6 +250,8 @@
 
   function buildComparisonSeries(data) {
     const cfg = data.config || {};
+    const store = global.AssetJournalStore;
+    const isRdpu = cfg.name === 'RDPU';
     const effectiveUsdRate = data.effectiveUsdRate || ctx.getUsdRate() || 16000;
     const txChrono = [...(data.transactions || [])]
       .reverse()
@@ -291,7 +293,8 @@
           qty: 0,
           costIdr: 0,
           lastPriceIdr: 0,
-          valEqualsCost: true
+          valEqualsCost: true,
+          rdpuLots: []
         });
       }
       const h = holdingsMap.get(tKey);
@@ -299,6 +302,7 @@
       const txTotalIdr = Math.max(0, Number(tx.total_idr) || 0);
       const txFeeIdr = Math.max(0, Number(tx.fee_idr) || 0);
       const unitPriceIdr = getTxUnitPriceIdr(tx);
+      const dateKey = String(tx.tx_date || '').slice(0, 10) || 'UNKNOWN';
 
       if (tx.action_type === 'buy') {
         const prevQty = h.qty;
@@ -306,7 +310,11 @@
         if (cfg.subGroup === 'idr_fund') {
           h.qty += txQty > 0 ? txQty : 1;
           h.costIdr += totalCostIdr;
-          h.valEqualsCost = true;
+          h.valEqualsCost = !isRdpu;
+          if (isRdpu && totalCostIdr > 0) {
+            const cagr = store && store.getRdpuCagr ? store.getRdpuCagr(tx) : 4.7;
+            h.rdpuLots.push({ modalIdr: totalCostIdr, cagr, txDate: dateKey });
+          }
         } else {
           h.qty += txQty;
           h.costIdr += totalCostIdr;
@@ -320,7 +328,28 @@
           }
         }
       } else if (tx.action_type === 'sell') {
-        if (cfg.subGroup === 'idr_fund') {
+        if (isRdpu && store && store.computeRdpuLotValue) {
+          const estVal = h.rdpuLots.reduce(
+            (acc, lot) => acc + store.computeRdpuLotValue(lot.modalIdr, lot.cagr, lot.txDate, dateKey),
+            0
+          );
+          const sellAll = (store.isSellAllTag && store.isSellAllTag(tx)) || estVal <= 0 || txTotalIdr >= estVal - 1;
+          if (sellAll) {
+            h.qty = 0;
+            h.costIdr = 0;
+            h.rdpuLots = [];
+          } else {
+            const ratio = Math.min(1, txTotalIdr / estVal);
+            h.costIdr = Math.max(0, h.costIdr * (1 - ratio));
+            h.rdpuLots.forEach((lot) => { lot.modalIdr = Math.max(0, lot.modalIdr * (1 - ratio)); });
+            h.rdpuLots = h.rdpuLots.filter((lot) => lot.modalIdr > 0.5);
+            if (h.costIdr <= 1) {
+              h.qty = 0;
+              h.costIdr = 0;
+              h.rdpuLots = [];
+            }
+          }
+        } else if (cfg.subGroup === 'idr_fund') {
           const soldCost = h.costIdr > 0 ? Math.min(h.costIdr, txTotalIdr) : 0;
           h.costIdr = Math.max(0, h.costIdr - soldCost);
           if (h.costIdr <= 1) {
@@ -349,14 +378,18 @@
         const isActive = cfg.subGroup === 'idr_fund' ? item.costIdr > 0 : item.qty > 1e-10;
         if (!isActive) return;
         cumModal += item.costIdr;
-        if (cfg.subGroup === 'idr_fund' || item.valEqualsCost || item.lastPriceIdr <= 0) {
+        if (isRdpu && store && store.computeRdpuLotValue) {
+          cumEquity += item.rdpuLots.reduce(
+            (acc, lot) => acc + store.computeRdpuLotValue(lot.modalIdr, lot.cagr, lot.txDate, dateKey),
+            0
+          );
+        } else if (cfg.subGroup === 'idr_fund' || item.valEqualsCost || item.lastPriceIdr <= 0) {
           cumEquity += item.costIdr;
         } else {
           cumEquity += item.qty * item.lastPriceIdr;
         }
       });
 
-      const dateKey = String(tx.tx_date || '').slice(0, 10) || 'UNKNOWN';
       byDate.set(dateKey, {
         date: dateKey,
         modal: Math.round(cumModal),
@@ -998,7 +1031,54 @@
       `;
     }
 
-    // Group 4B: RDPU & Bonds
+    // Group 4B-1: RDPU (Reksa Dana Pasar Uang — CAGR Otomatis + Edit Beli + Kalibrasi Nilai)
+    if (cfg.name === 'RDPU') {
+      const meta = h.rdpuMeta || {};
+      const avgCagr = typeof meta.avgCagr === 'number' ? meta.avgCagr : 4.7;
+      const isCalib = Boolean(meta.isCalibrated);
+      return `
+        <article class="ad-holding-card">
+          <div class="ad-holding-top">
+            <div class="ad-holding-id">
+              <div class="ad-holding-id-row">
+                <span class="ad-ticker-badge is-fixed">${ctx.escapeHtml(h.ticker)}</span>
+                <button type="button" class="ad-edit-price-btn" data-ad-action="edit-rdpu-purchase"
+                  data-ticker="${ctx.escapeHtml(h.ticker)}" title="Ubah data pembelian ${ctx.escapeHtml(h.ticker)}">
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+                  <span>Edit Beli</span>
+                </button>
+              </div>
+              <span class="ad-holding-qty tabular">
+                Est. CAGR ${ctx.escapeHtml(formatNumberId(avgCagr, 2))}%/thn${isCalib ? ' &middot; Terkalibrasi' : ''}
+              </span>
+            </div>
+            <div class="ad-holding-pl ${plClass} tabular">
+              <span class="ad-pl-rp">${ctx.escapeHtml(plRpText)}</span>
+              <span class="ad-pl-pct">${ctx.escapeHtml(plPctText)}</span>
+            </div>
+          </div>
+          <div class="ad-holding-grid">
+            <div class="ad-kv">
+              <span class="ad-kv-label">Total Modal (Rp)</span>
+              <span class="ad-kv-val tabular">${ctx.escapeHtml(modalRpText)}</span>
+            </div>
+            <div class="ad-kv">
+              <span class="ad-kv-label">
+                Nilai Saat Ini
+                <button type="button" class="ad-edit-price-btn" data-ad-action="calibrate-rdpu"
+                  data-ticker="${ctx.escapeHtml(h.ticker)}" title="Kalibrasi nilai aktual dari aplikasi broker">
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+                  <span>Kalibrasi Nilai</span>
+                </button>
+              </span>
+              <span class="ad-kv-val is-editable is-strong tabular">${ctx.escapeHtml(mvRpText)}</span>
+            </div>
+          </div>
+        </article>
+      `;
+    }
+
+    // Group 4B-2: Bonds & Dana Darurat
     return `
       <article class="ad-holding-card">
         <div class="ad-holding-top">
@@ -1037,6 +1117,7 @@
   function renderPortfolioSubTab(data) {
     const isBtc = data.assetName === 'BTC';
     const isUsEquity = data.config && data.config.group === 'us_equity';
+    const isRdpu = data.assetName === 'RDPU';
     if (!data.holdings.length) {
       return `
         <div class="ad-empty-card card">
@@ -1045,8 +1126,8 @@
           </div>
           <h4 class="ad-empty-title">Belum ada portofolio aktif di ${ctx.escapeHtml(data.assetName)}</h4>
           <p class="ad-empty-desc">
-            ${(isBtc || isUsEquity)
-              ? `Saldo Tersedia ${ctx.escapeHtml(data.assetName)} Anda saat ini <strong>${ctx.escapeHtml(maskMoney(ctx.formatRp(data.availableBalanceIdr)))}</strong>. Catat pembelian pertama untuk mulai memantau valuasi realtime.`
+            ${(isBtc || isUsEquity || isRdpu)
+              ? `Saldo Tersedia ${ctx.escapeHtml(data.assetName)} Anda saat ini <strong>${ctx.escapeHtml(maskMoney(ctx.formatRp(data.availableBalanceIdr)))}</strong>. Catat pembelian pertama untuk mulai memantau pertumbuhan ${isRdpu ? 'CAGR harian' : 'valuasi realtime'}.`
               : 'Catat transaksi pembelian pertama di Jurnal Transaksi untuk menghitung harga rata-rata, valuasi pasar, dan P/L secara otomatis.'}
           </p>
           <button type="button" class="btn-primary ad-empty-cta" data-ad-action="add-tx">
@@ -1074,6 +1155,8 @@
         : (data.livePriceUsed
           ? `Harga pasar US realtime (${ctx.escapeHtml(m.source || 'Market')}${timeStr ? ` • ${timeStr}` : ''})`
           : 'Ketuk <strong>Edit</strong> pada harga ($) jika harga pasar live belum tersedia.');
+    } else if (isRdpu) {
+      hintHtml = 'Valuasi tumbuh otomatis harian sesuai CAGR. Ketuk <strong>Kalibrasi Nilai</strong> untuk menyamakan dengan nilai broker.';
     }
 
     return `
@@ -1103,11 +1186,20 @@
   // --------------------------------------------------------------------------
 
   function formatTxDetailLine(tx, cfg) {
+    const store = global.AssetJournalStore;
     if (tx.action_type === 'dividend') {
       if (cfg.group === 'us_equity' && tx.price_per_unit > 0) {
         return `${cfg.dividendLabel}: ${formatUsdVal(tx.price_per_unit, 2)} (Kurs ${ctx.formatRp(tx.fx_rate_idr)})`;
       }
       return `${cfg.dividendLabel} masuk`;
+    }
+    if (cfg.name === 'RDPU') {
+      if (tx.action_type === 'buy') {
+        const cagr = store && store.getRdpuCagr ? store.getRdpuCagr(tx) : 4.7;
+        return `Pembelian RDPU · Est. CAGR ${formatNumberId(cagr, 2)}%/thn`;
+      }
+      const isAll = store && store.isSellAllTag && store.isSellAllTag(tx);
+      return isAll ? 'Pencairan RDPU · Jual Semua' : 'Pencairan RDPU';
     }
     if (cfg.group === 'saham_id') {
       const shares = Math.round(tx.quantity * 100);
@@ -1132,6 +1224,7 @@
     const isBtc = cfg.name === 'BTC';
     const isSahamId = cfg.group === 'saham_id';
     const isUsEquity = cfg.group === 'us_equity';
+    const isRdpu = cfg.name === 'RDPU';
     const headerHtml = `
       <div class="ad-journal-bar">
         <span class="ad-journal-count">${data.transactions.length} Transaksi Tercatat</span>
@@ -1147,8 +1240,8 @@
         <div class="ad-empty-card card">
           <h4 class="ad-empty-title">Jurnal Transaksi Masih Kosong</h4>
           <p class="ad-empty-desc">
-            ${isBtc
-              ? 'Catat transaksi Beli atau Jual untuk BTC.'
+            ${(isBtc || isRdpu)
+              ? `Catat transaksi Beli atau Jual untuk ${ctx.escapeHtml(data.assetName)}.`
               : `Catat transaksi Beli, Jual, atau ${ctx.escapeHtml(cfg.dividendLabel)} untuk ${ctx.escapeHtml(data.assetName)}.`}
           </p>
         </div>
@@ -1168,7 +1261,7 @@
         ? formatUsdVal(tx.quantity * tx.price_per_unit, 2)
         : (cfg.subGroup === 'usd_cash' && tx.action_type !== 'dividend' ? formatUsdVal(tx.quantity, 2) : null);
       const isCashDest = store && (store.isToCash ? store.isToCash(tx) : store.isSellToCash(tx));
-      const toCashBadge = ((isBtc || isSahamId || isUsEquity) && isCashDest)
+      const toCashBadge = ((isBtc || isSahamId || isUsEquity || isRdpu) && isCashDest)
         ? '<span class="ad-dest-pill">→ Sisa Kas</span>'
         : '';
       const cleanNote = (store && store.stripInternalTags) ? store.stripInternalTags(tx.note) : tx.note;
@@ -1234,7 +1327,8 @@
     const isBtc = cfg.name === 'BTC';
     const isSahamId = cfg.group === 'saham_id';
     const isUsEquity = cfg.group === 'us_equity';
-    const hasRdnFlow = isBtc || isSahamId || isUsEquity;
+    const isRdpu = cfg.name === 'RDPU';
+    const hasRdnFlow = isBtc || isSahamId || isUsEquity || isRdpu;
     const user = ctx.getAuthUser();
     const syncBadge = user
       ? (data.pendingCount > 0 ? 'Menunggu Sync' : 'Cloud Sync')
@@ -1249,14 +1343,14 @@
     const summaryUnrealizedPlPct = hasRdnFlow
       ? (rdnAllocBase > 0 ? (data.unrealizedPlIdr || 0) / rdnAllocBase : 0)
       : data.unrealizedPlPct;
-    const realizedDisplayVal = isBtc ? data.realizedPlIdr : data.totalRealizedAndDivIdr;
+    const realizedDisplayVal = (isBtc || isRdpu) ? data.realizedPlIdr : data.totalRealizedAndDivIdr;
     const rePlClass = realizedDisplayVal > 0 ? 'is-pos' : (realizedDisplayVal < 0 ? 'is-neg' : 'is-flat');
 
     const equityUsdSub = (data.totalEquityUsd !== null && !ctx.getHideBalance())
       ? `<span class="ad-hero-usd tabular">${ctx.escapeHtml(formatUsdVal(data.totalEquityUsd, 2))} &middot; Kurs ${ctx.escapeHtml(ctx.formatRp(data.effectiveUsdRate))}</span>`
       : '';
 
-    const realizedBreakdown = (!isBtc && (data.realizedPlIdr !== 0 || data.dividendIdr !== 0))
+    const realizedBreakdown = (!isBtc && !isRdpu && (data.realizedPlIdr !== 0 || data.dividendIdr !== 0))
       ? `<span class="ad-stat-sub tabular">Jual ${ctx.escapeHtml(maskMoney(formatSignedRp(data.realizedPlIdr)))} &middot; ${ctx.escapeHtml(cfg.dividendLabel)} ${ctx.escapeHtml(maskMoney(ctx.formatRp(data.dividendIdr)))}</span>`
       : '';
 
@@ -1297,7 +1391,41 @@
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
         </button>
       `;
+    } else if (isRdpu) {
+      const sip = data.rdpuSip || {};
+      const sipLabel = sip.enabled && sip.product
+        ? `SIP Tgl ${sip.dayOfMonth}`
+        : 'Atur SIP';
+      summaryHeadRightHtml = `
+        <button type="button" class="ad-btc-live-pill tabular" data-ad-action="open-rdpu-sip" title="Atur jadwal nabung rutin (SIP) RDPU">
+          ${sip.enabled ? '<span class="ad-live-dot"></span>' : '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>'}
+          <span>${ctx.escapeHtml(sipLabel)}</span>
+        </button>
+      `;
     }
+
+    const rdpuSipBannerHtml = (isRdpu && data.rdpuSipDue && data.rdpuSip) ? `
+      <section class="ad-sip-banner card">
+        <div class="ad-sip-banner-main">
+          <div class="ad-sip-banner-head">
+            <span class="ad-sip-badge">Pengingat SIP</span>
+            <span class="ad-sip-day tabular">Jadwal Tgl ${ctx.escapeHtml(String(data.rdpuSip.dayOfMonth))}</span>
+          </div>
+          <div class="ad-sip-banner-title">${ctx.escapeHtml(data.rdpuSip.product)}</div>
+          <div class="ad-sip-banner-sub tabular">
+            Nominal rutin <strong>${ctx.escapeHtml(maskMoney(ctx.formatRp(data.rdpuSip.amountIdr)))}</strong> &middot; Est. CAGR ${ctx.escapeHtml(formatNumberId(data.rdpuSip.cagr, 2))}%/thn
+          </div>
+        </div>
+        <div class="ad-sip-banner-actions">
+          <button type="button" class="btn-primary ad-sip-exec-btn" data-ad-action="execute-rdpu-sip">
+            Eksekusi SIP Bulan Ini
+          </button>
+          <button type="button" class="btn-secondary ad-sip-edit-btn" data-ad-action="open-rdpu-sip">
+            Atur
+          </button>
+        </div>
+      </section>
+    ` : '';
 
     root.innerHTML = `
       <div class="stack-md ad-page">
@@ -1332,7 +1460,7 @@
           <div class="ad-summary-grid ${hasRdnFlow ? 'is-btc-grid' : ''}">
             ${hasRdnFlow ? `
               <div class="ad-stat-box is-rdn">
-                <span class="ad-stat-label">Saldo Tersedia (RDN ${ctx.escapeHtml(cfg.name)})</span>
+                <span class="ad-stat-label">${isRdpu ? 'Saldo Tersedia (RDPU)' : `Saldo Tersedia (RDN ${ctx.escapeHtml(cfg.name)})`}</span>
                 <span class="ad-stat-val is-blue tabular">${ctx.escapeHtml(maskMoney(ctx.formatRp(data.availableBalanceIdr)))}</span>
                 <span class="ad-stat-sub tabular">Alokasi: ${ctx.escapeHtml(maskMoney(ctx.formatRp(data.allocatedIdr)))}</span>
               </div>
@@ -1350,12 +1478,14 @@
             </div>
 
             <div class="ad-stat-box ${hasRdnFlow ? '' : 'is-wide'}">
-              <span class="ad-stat-label">${isBtc ? 'Realized P/L' : `Realized P/L + ${ctx.escapeHtml(cfg.dividendLabel)}`}</span>
+              <span class="ad-stat-label">${(isBtc || isRdpu) ? 'Realized P/L' : `Realized P/L + ${ctx.escapeHtml(cfg.dividendLabel)}`}</span>
               <span class="ad-stat-val ${rePlClass} tabular">${ctx.escapeHtml(maskMoney(formatSignedRp(realizedDisplayVal)))}</span>
               ${realizedBreakdown}
             </div>
           </div>
         </section>
+
+        ${rdpuSipBannerHtml}
 
         <!-- Comparison Chart: Total Modal vs Total Equity -->
         ${renderComparisonChart(data)}
@@ -1478,6 +1608,286 @@
   }
 
   // --------------------------------------------------------------------------
+  // RDPU Helpers: Product Autocomplete, Kalibrasi Nilai & Atur SIP Modals
+  // --------------------------------------------------------------------------
+
+  function bindRdpuProductAutocomplete(inputEl, acEl, holdings = [], prioritizeActive = false, onSelect = null) {
+    const store = global.AssetJournalStore;
+    if (!inputEl || !acEl || !store) return;
+
+    const productList = Array.isArray(store.RDPU_POPULAR_PRODUCTS) ? store.RDPU_POPULAR_PRODUCTS : [];
+    const activeMap = new Map(
+      (holdings || []).map((h) => [String(h.ticker || '').trim().toUpperCase(), h])
+    );
+
+    const renderSuggestions = (queryRaw) => {
+      const q = String(queryRaw || '').trim().toLowerCase();
+      let matches = [];
+      const seen = new Set();
+
+      const pushItem = (name, category, holdingObj) => {
+        const key = String(name || '').trim().toUpperCase();
+        if (!key || seen.has(key)) return;
+        seen.add(key);
+        matches.push({ name, category, holding: holdingObj || activeMap.get(key) || null });
+      };
+
+      if (!q) {
+        if (prioritizeActive) {
+          (holdings || []).forEach((h) => pushItem(h.ticker, 'Portofolio Aktif', h));
+        }
+        productList.slice(0, 8).forEach((p) => pushItem(p.name, p.category));
+        matches = matches.slice(0, 8);
+      } else {
+        const starts = [];
+        const contains = [];
+
+        (holdings || []).forEach((h) => {
+          const nm = String(h.ticker || '');
+          if (nm.toLowerCase().includes(q)) {
+            starts.push({ name: nm, category: 'Portofolio Aktif', holding: h });
+          }
+        });
+
+        productList.forEach((p) => {
+          const nmL = p.name.toLowerCase();
+          const catL = String(p.category || '').toLowerCase();
+          if (nmL.startsWith(q)) starts.push({ name: p.name, category: p.category, holding: activeMap.get(p.name.toUpperCase()) || null });
+          else if (nmL.includes(q) || catL.includes(q)) contains.push({ name: p.name, category: p.category, holding: activeMap.get(p.name.toUpperCase()) || null });
+        });
+
+        [...starts, ...contains].forEach((m) => pushItem(m.name, m.category, m.holding));
+        matches = matches.slice(0, 8);
+      }
+
+      if (!matches.length) {
+        acEl.hidden = true;
+        acEl.innerHTML = '';
+        return;
+      }
+
+      acEl.innerHTML = matches.map((m) => `
+        <button type="button" class="ad-ac-item" data-ac-product="${ctx.escapeHtml(m.name)}">
+          <span class="ad-ac-name" style="color:var(--ink-primary);font-weight:600">${ctx.escapeHtml(m.name)}</span>
+          ${m.holding
+            ? `<span class="ad-ac-tag tabular">${ctx.escapeHtml(formatRpCompact(m.holding.marketValueIdr))}</span>`
+            : `<span class="ad-ac-tag">${ctx.escapeHtml(m.category || 'RDPU')}</span>`}
+        </button>
+      `).join('');
+      acEl.hidden = false;
+    };
+
+    inputEl.addEventListener('focus', () => renderSuggestions(inputEl.value));
+    inputEl.addEventListener('input', () => {
+      renderSuggestions(inputEl.value);
+      if (onSelect) onSelect(inputEl.value, false);
+    });
+    inputEl.addEventListener('blur', () => {
+      setTimeout(() => { acEl.hidden = true; }, 160);
+    });
+    acEl.addEventListener('mousedown', (e) => {
+      const btn = e.target.closest('[data-ac-product]');
+      if (!btn) return;
+      e.preventDefault();
+      const prod = btn.dataset.acProduct;
+      inputEl.value = prod;
+      acEl.hidden = true;
+      if (onSelect) onSelect(prod, true);
+    });
+  }
+
+  function openRdpuCalibrationModal(ticker) {
+    const store = global.AssetJournalStore;
+    const data = store.computeAssetPortfolio('RDPU', ctx.getUsdRate());
+    const holding = data.holdings.find((h) => h.ticker.toUpperCase() === String(ticker || '').toUpperCase());
+    if (!holding) return;
+
+    const meta = holding.rdpuMeta || {};
+    const cagrEst = meta.cagrEstimateIdr || holding.marketValueIdr;
+    const isCalib = Boolean(meta.isCalibrated);
+    const currentFormatted = Math.round(holding.marketValueIdr).toLocaleString('id-ID');
+
+    ctx.openModal(`
+      <div class="sheet-handle"></div>
+      <div class="sheet-head">
+        <h3 class="sheet-title">Kalibrasi Nilai — ${ctx.escapeHtml(holding.ticker)}</h3>
+        <button type="button" class="icon-btn" data-action="close-modal">&times;</button>
+      </div>
+      <form id="ad-rdpu-calib-form" class="ad-form">
+        <div class="form-group">
+          <label class="form-label" for="ad-rdpu-calib-input">Nilai Aktual di Aplikasi Broker (Rp)</label>
+          <div class="ad-input-wrap">
+            <span class="ad-input-prefix">Rp</span>
+            <input id="ad-rdpu-calib-input" class="form-input ad-has-prefix tabular" type="text"
+              inputmode="numeric" value="${ctx.escapeHtml(currentFormatted)}" required autocomplete="off" />
+          </div>
+          <span class="ad-field-hint tabular">
+            Modal: ${ctx.escapeHtml(ctx.formatRp(holding.costIdr))} &middot; Estimasi CAGR: ${ctx.escapeHtml(ctx.formatRp(cagrEst))}
+          </span>
+        </div>
+
+        <div class="sheet-footer">
+          ${isCalib
+            ? `<button type="button" class="btn-secondary" id="ad-rdpu-calib-reset">Reset ke CAGR</button>`
+            : `<button type="button" class="btn-secondary" data-action="close-modal">Batal</button>`}
+          <button type="submit" class="btn-primary" style="flex:1">Simpan Kalibrasi</button>
+        </div>
+      </form>
+    `);
+
+    const inp = document.getElementById('ad-rdpu-calib-input');
+    if (inp) {
+      inp.addEventListener('input', () => formatIdrLive(inp));
+      setTimeout(() => { inp.focus(); inp.select(); }, 60);
+    }
+
+    const resetBtn = document.getElementById('ad-rdpu-calib-reset');
+    if (resetBtn) {
+      resetBtn.addEventListener('click', () => {
+        store.setRdpuCalibration(holding.ticker, null, cagrEst);
+        ctx.closeModal();
+        render();
+        ctx.showToast(`Valuasi ${holding.ticker} dikembalikan ke estimasi CAGR`);
+      });
+    }
+
+    const form = document.getElementById('ad-rdpu-calib-form');
+    if (form) {
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const val = parseIdrInput(inp.value);
+        if (!isFinite(val) || val < 0) {
+          ctx.showToast('Masukkan nilai aktual (Rp) yang valid');
+          inp.focus();
+          return;
+        }
+        store.setRdpuCalibration(holding.ticker, val, cagrEst);
+        ctx.closeModal();
+        render();
+        ctx.showToast(`Nilai aktual ${holding.ticker} dikalibrasi`);
+      });
+    }
+  }
+
+  function openRdpuSipModal() {
+    const store = global.AssetJournalStore;
+    const data = store.computeAssetPortfolio('RDPU', ctx.getUsdRate());
+    const sip = store.getRdpuSipConfig();
+    const defaultCagr = store.RDPU_DEFAULT_CAGR || 4.7;
+
+    ctx.openModal(`
+      <div class="sheet-handle"></div>
+      <div class="sheet-head">
+        <h3 class="sheet-title">Atur SIP (Nabung Rutin) — RDPU</h3>
+        <button type="button" class="icon-btn" data-action="close-modal">&times;</button>
+      </div>
+      <form id="ad-rdpu-sip-form" class="ad-form">
+        <label class="ad-sip-toggle-row">
+          <input type="checkbox" id="ad-sip-enabled" ${sip.enabled ? 'checked' : ''} />
+          <span>Aktifkan pengingat SIP bulanan</span>
+        </label>
+
+        <div class="form-group">
+          <label class="form-label" for="ad-sip-product">Nama Produk RDPU</label>
+          <div class="ad-ac-wrap">
+            <input id="ad-sip-product" class="form-input" type="text" maxlength="80"
+              placeholder="cth: Sucorinvest Money Market Fund"
+              value="${ctx.escapeHtml(sip.product || '')}" autocomplete="off" />
+            <div id="ad-sip-product-ac" class="ad-ac-dropdown" hidden></div>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="ad-sip-amount">Nominal Rutin per Bulan (Rp)</label>
+          <div class="ad-input-wrap">
+            <span class="ad-input-prefix">Rp</span>
+            <input id="ad-sip-amount" class="form-input ad-has-prefix tabular" type="text" inputmode="numeric"
+              placeholder="cth: 1.000.000"
+              value="${sip.amountIdr > 0 ? ctx.escapeHtml(Math.round(sip.amountIdr).toLocaleString('id-ID')) : ''}" autocomplete="off" />
+          </div>
+        </div>
+
+        <div class="ad-row-2">
+          <div class="form-group">
+            <label class="form-label" for="ad-sip-day">Tanggal Setiap Bulan</label>
+            <input id="ad-sip-day" class="form-input tabular" type="number" min="1" max="28"
+              value="${ctx.escapeHtml(String(sip.dayOfMonth || 25))}" required />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="ad-sip-cagr">Estimasi CAGR (% / thn)</label>
+            <input id="ad-sip-cagr" class="form-input tabular" type="text" inputmode="decimal"
+              placeholder="4.7" value="${ctx.escapeHtml(String(sip.cagr != null ? sip.cagr : defaultCagr))}" required autocomplete="off" />
+          </div>
+        </div>
+
+        <span class="ad-field-hint">
+          Jika tanggal jadwal bulan berjalan sudah tiba dan belum dieksekusi, banner pengingat 1-klik akan muncul di halaman RDPU.
+        </span>
+
+        <div class="sheet-footer">
+          <button type="button" class="btn-secondary" data-action="close-modal">Batal</button>
+          <button type="submit" class="btn-primary" id="ad-sip-save-btn" style="flex:1">Simpan Jadwal SIP</button>
+        </div>
+      </form>
+    `);
+
+    const prodEl = document.getElementById('ad-sip-product');
+    const acEl = document.getElementById('ad-sip-product-ac');
+    const amountEl = document.getElementById('ad-sip-amount');
+    if (prodEl && acEl) {
+      bindRdpuProductAutocomplete(prodEl, acEl, data.holdings, true);
+    }
+    if (amountEl) {
+      amountEl.addEventListener('input', () => formatIdrLive(amountEl));
+    }
+
+    const form = document.getElementById('ad-rdpu-sip-form');
+    if (form) {
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const enabled = Boolean((document.getElementById('ad-sip-enabled') || {}).checked);
+        const product = String((prodEl || {}).value || '').trim();
+        const amountIdr = Math.round(parseIdrInput((amountEl || {}).value) || 0);
+        const dayOfMonth = Math.min(28, Math.max(1, parseInt((document.getElementById('ad-sip-day') || {}).value, 10) || 25));
+        const cagrVal = parseFlexNumber((document.getElementById('ad-sip-cagr') || {}).value);
+        const cagr = isFinite(cagrVal) && cagrVal >= 0 && cagrVal <= 50 ? cagrVal : defaultCagr;
+
+        if (enabled) {
+          if (!product) {
+            ctx.showToast('Masukkan Nama Produk RDPU untuk jadwal SIP');
+            if (prodEl) prodEl.focus();
+            return;
+          }
+          if (amountIdr <= 0) {
+            ctx.showToast('Masukkan Nominal Rutin (Rp) lebih dari 0');
+            if (amountEl) amountEl.focus();
+            return;
+          }
+        }
+
+        const saveBtn = document.getElementById('ad-sip-save-btn');
+        if (saveBtn) {
+          saveBtn.disabled = true;
+          saveBtn.textContent = 'Menyimpan...';
+        }
+
+        await store.saveRdpuSipConfig({
+          enabled,
+          product,
+          amountIdr,
+          dayOfMonth,
+          cagr,
+          lastExecutedYm: sip.lastExecutedYm || null
+        });
+
+        ctx.closeModal();
+        render();
+        ctx.showToast(enabled ? `Jadwal SIP RDPU aktif setiap tanggal ${dayOfMonth}` : 'Jadwal SIP RDPU dinonaktifkan');
+      });
+    }
+  }
+
+  // --------------------------------------------------------------------------
   // Modal: Adaptive Add / Edit Transaction Form
   // --------------------------------------------------------------------------
 
@@ -1487,19 +1897,21 @@
     const isBtc = cfg.name === 'BTC';
     const isSahamId = cfg.group === 'saham_id';
     const isUsEquity = cfg.group === 'us_equity';
+    const isRdpu = cfg.name === 'RDPU';
     const isEdit = Boolean(editTx);
     const liveFx = Math.round(ctx.getUsdRate() || 16000);
     const currentData = store.computeAssetPortfolio(cfg.name, liveFx);
     const btcMarket = isBtc ? (store.getBtcMarketState() || {}) : {};
     const btcLivePrice = isBtc && btcMarket.priceIdr > 0 ? Math.round(btcMarket.priceIdr) : 0;
 
-    // Available balance cap for BTC / Saham ID / US Equity Buy (if editing an existing buy, add back its previous total+fee)
-    const editPrevBuyCost = ((isBtc || isSahamId || isUsEquity) && isEdit && editTx.action_type === 'buy')
+    // Available balance cap for BTC / Saham ID / US Equity / RDPU Buy (if editing an existing buy, add back its previous total+fee)
+    const editPrevBuyCost = ((isBtc || isSahamId || isUsEquity || isRdpu) && isEdit && editTx.action_type === 'buy')
       ? (Math.round(Number(editTx.total_idr) || 0) + Math.round(Number(editTx.fee_idr) || 0))
       : 0;
     const maxBtcBuyIdr = isBtc ? Math.max(0, currentData.availableBalanceIdr + editPrevBuyCost) : Infinity;
     const maxSahamBuyIdr = isSahamId ? Math.max(0, currentData.availableBalanceIdr + editPrevBuyCost) : Infinity;
     const maxUsBuyIdr = isUsEquity ? Math.max(0, currentData.availableBalanceIdr + editPrevBuyCost) : Infinity;
+    const maxRdpuBuyIdr = isRdpu ? Math.max(0, currentData.availableBalanceIdr + editPrevBuyCost) : Infinity;
 
     // Max BTC qty available to sell (if editing an existing sell, add back its previous qty)
     const activeBtcHolding = isBtc && currentData.holdings[0] ? currentData.holdings[0] : null;
@@ -1532,14 +1944,23 @@
       return Math.max(0, activeShares + editAdd);
     };
 
+    const getActiveRdpuHolding = (productRaw) => {
+      if (!isRdpu) return null;
+      const key = String(productRaw || '').trim().toUpperCase();
+      if (!key) return null;
+      return currentData.holdings.find((item) => item.ticker.toUpperCase() === key) || null;
+    };
+
     let currentAction = editTx ? editTx.action_type : 'buy';
-    if (isBtc && currentAction === 'dividend') currentAction = 'buy';
+    if ((isBtc || isRdpu) && currentAction === 'dividend') currentAction = 'buy';
 
     let btcSellDest = (isBtc && isEdit && store.isSellToCash(editTx)) ? 'cash' : 'rdn';
     let sahamSellDest = (isSahamId && isEdit && store.isSellToCash(editTx)) ? 'cash' : 'rdn';
     const editIsToCash = isEdit && (store.isToCash ? store.isToCash(editTx) : store.isSellToCash(editTx));
     let usSellDest = (isUsEquity && isEdit && editTx.action_type === 'sell' && editIsToCash) ? 'cash' : 'rdn';
     let usDivDest = (isUsEquity && isEdit && editTx.action_type === 'dividend' && editIsToCash) ? 'cash' : 'rdn';
+    let rdpuSellDest = (isRdpu && isEdit && editTx.action_type === 'sell' && editIsToCash) ? 'cash' : 'rdn';
+    let rdpuSellAll = (isRdpu && isEdit && editTx.action_type === 'sell' && store.isSellAllTag && store.isSellAllTag(editTx));
     let btcSellUseMaxQty = false;
     let usSellUseMaxQty = false;
     let liveFetchSeq = 0;
@@ -1560,10 +1981,15 @@
     const initFee = editTx && editTx.fee_idr > 0
       ? Math.round(editTx.fee_idr).toLocaleString('id-ID')
       : '';
+    const initCagr = isRdpu
+      ? String(editTx && store.getRdpuCagr ? store.getRdpuCagr(editTx) : (store.RDPU_DEFAULT_CAGR || 4.7))
+      : '';
     const initDate = editTx ? editTx.tx_date : store.getTodayIso();
     const initNote = editTx
       ? (store.stripInternalTags ? store.stripInternalTags(editTx.note) : (editTx.note || ''))
       : '';
+
+    const hideDividendTab = isBtc || isRdpu;
 
     ctx.openModal(`
       <div class="sheet-handle"></div>
@@ -1576,10 +2002,10 @@
         <!-- Transaction Type Segmented Control -->
         <div class="form-group">
           <label class="form-label">Tipe Transaksi</label>
-          <div class="ad-type-switch ${isBtc ? 'is-two-col' : ''}" id="ad-type-switch">
+          <div class="ad-type-switch ${hideDividendTab ? 'is-two-col' : ''}" id="ad-type-switch">
             <button type="button" class="ad-type-btn ${currentAction === 'buy' ? 'active is-buy' : ''}" data-tx-type="buy">Beli</button>
             <button type="button" class="ad-type-btn ${currentAction === 'sell' ? 'active is-sell' : ''}" data-tx-type="sell">Jual</button>
-            ${isBtc ? '' : `<button type="button" class="ad-type-btn ${currentAction === 'dividend' ? 'active is-div' : ''}" data-tx-type="dividend">${ctx.escapeHtml(cfg.dividendLabel)}</button>`}
+            ${hideDividendTab ? '' : `<button type="button" class="ad-type-btn ${currentAction === 'dividend' ? 'active is-div' : ''}" data-tx-type="dividend">${ctx.escapeHtml(cfg.dividendLabel)}</button>`}
           </div>
         </div>
 
@@ -1984,6 +2410,8 @@
       const fxVal = preserveValues.fx !== undefined ? preserveValues.fx : initFx;
       const totalVal = preserveValues.total !== undefined ? preserveValues.total : initTotalIdr;
 
+      const cagrVal = preserveValues.cagr !== undefined ? preserveValues.cagr : initCagr;
+
       if (feeGroup) {
         feeGroup.style.display = action === 'dividend' ? 'none' : '';
       }
@@ -1999,6 +2427,16 @@
               <div id="ad-ticker-ac" class="ad-ac-dropdown" hidden></div>
             </div>
           </div>
+        ` : (isRdpu ? `
+          <div class="form-group">
+            <label class="form-label" for="ad-f-ticker">${ctx.escapeHtml(cfg.tickerLabel)}</label>
+            <div class="ad-ac-wrap">
+              <input id="ad-f-ticker" class="form-input"
+                type="text" maxlength="80" placeholder="${ctx.escapeHtml(cfg.tickerPlaceholder)}"
+                value="${ctx.escapeHtml(tickerVal)}" required autocomplete="off" />
+              <div id="ad-ticker-ac" class="ad-ac-dropdown" hidden></div>
+            </div>
+          </div>
         ` : `
           <div class="form-group">
             <label class="form-label" for="ad-f-ticker">${ctx.escapeHtml(cfg.tickerLabel)}</label>
@@ -2006,7 +2444,7 @@
               type="text" maxlength="24" placeholder="${ctx.escapeHtml(cfg.tickerPlaceholder)}"
               value="${ctx.escapeHtml(tickerVal)}" ${cfg.tickerOptional ? '' : 'required'} autocomplete="off" />
           </div>
-        `
+        `)
       ) : '';
 
       // Special BTC Rupiah-based Buy & Sell form
@@ -2556,7 +2994,115 @@
           </div>
         `;
       }
-      // Group 4B: Bonds & RDPU & Dana Darurat (Buy / Sell)
+      // Group 4B-1: RDPU (Nominal Rp + Max / Jual Semua + Estimasi CAGR + Tujuan Dana)
+      else if (isRdpu) {
+        if (action === 'buy') {
+          rdpuSellAll = false;
+          fieldsEl.innerHTML = `
+            ${tickerFieldHtml}
+            <div class="form-group">
+              <div class="ad-label-row">
+                <label class="form-label" for="ad-f-total">Nominal Beli (Rp)</label>
+                <span class="ad-avail-hint tabular">Tersedia: <strong>${ctx.escapeHtml(ctx.formatRp(maxRdpuBuyIdr))}</strong></span>
+              </div>
+              <div class="ad-input-with-max">
+                <div class="ad-input-wrap" style="flex:1">
+                  <span class="ad-input-prefix">Rp</span>
+                  <input id="ad-f-total" class="form-input ad-has-prefix tabular" type="text" inputmode="numeric"
+                    placeholder="cth: 1.000.000" value="${ctx.escapeHtml(totalVal)}" required autocomplete="off" />
+                </div>
+                <button type="button" class="ad-max-btn" id="ad-rdpu-max-buy" ${maxRdpuBuyIdr <= 0 ? 'disabled' : ''}>Max</button>
+              </div>
+            </div>
+            <div class="form-group">
+              <div class="ad-label-row">
+                <label class="form-label" for="ad-f-cagr">Estimasi CAGR (% / tahun)</label>
+                <span class="ad-avail-hint">Default 4,7%/thn</span>
+              </div>
+              <input id="ad-f-cagr" class="form-input tabular" type="text" inputmode="decimal"
+                placeholder="4.7" value="${ctx.escapeHtml(cagrVal || '4.7')}" required autocomplete="off" />
+            </div>
+          `;
+        } else {
+          // RDPU Sell
+          const initHolding = getActiveRdpuHolding(tickerVal);
+          const initEstVal = initHolding ? initHolding.marketValueIdr : 0;
+          fieldsEl.innerHTML = `
+            ${tickerFieldHtml}
+            <div class="form-group">
+              <div class="ad-label-row">
+                <label class="form-label" for="ad-f-total">Nominal Jual (Rp)</label>
+                <span class="ad-avail-hint tabular" id="ad-rdpu-sell-hint">
+                  ${initHolding ? `Nilai aktif: <strong>${ctx.escapeHtml(ctx.formatRp(initEstVal))}</strong>` : 'Pilih produk RDPU'}
+                </span>
+              </div>
+              <div class="ad-input-with-max">
+                <div class="ad-input-wrap" style="flex:1">
+                  <span class="ad-input-prefix">Rp</span>
+                  <input id="ad-f-total" class="form-input ad-has-prefix tabular" type="text" inputmode="numeric"
+                    placeholder="cth: 2.000.000" value="${ctx.escapeHtml(totalVal)}" required autocomplete="off" />
+                </div>
+                <button type="button" class="ad-max-btn" id="ad-rdpu-sell-all" ${initEstVal <= 0 ? 'disabled' : ''}>Jual Semua</button>
+              </div>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Tujuan Dana Hasil Jual</label>
+              <div class="ad-dest-switch" id="ad-rdpu-dest-switch">
+                <button type="button" class="ad-dest-btn ${rdpuSellDest === 'rdn' ? 'active' : ''}" data-dest="rdn">Saldo Tersedia RDPU</button>
+                <button type="button" class="ad-dest-btn ${rdpuSellDest === 'cash' ? 'active' : ''}" data-dest="cash">Masuk ke Sisa Kas</button>
+              </div>
+            </div>
+          `;
+        }
+
+        const maxBuyBtn = document.getElementById('ad-rdpu-max-buy');
+        const sellAllBtn = document.getElementById('ad-rdpu-sell-all');
+        const destSwitch = document.getElementById('ad-rdpu-dest-switch');
+        const totalEl = document.getElementById('ad-f-total');
+        const cagrEl = document.getElementById('ad-f-cagr');
+
+        if (maxBuyBtn && totalEl) {
+          maxBuyBtn.addEventListener('click', () => {
+            const feeNow = Math.max(0, parseIdrInput(feeInput ? feeInput.value : '') || 0);
+            const maxNominal = Math.max(0, maxRdpuBuyIdr - feeNow);
+            totalEl.value = maxNominal > 0 ? Math.round(maxNominal).toLocaleString('id-ID') : '';
+            updatePreview();
+          });
+        }
+        if (sellAllBtn && totalEl) {
+          sellAllBtn.addEventListener('click', () => {
+            const tEl = document.getElementById('ad-f-ticker');
+            const h = getActiveRdpuHolding(tEl ? tEl.value : '');
+            if (!h || h.marketValueIdr <= 0) {
+              ctx.showToast('Belum ada posisi aktif produk RDPU ini');
+              return;
+            }
+            totalEl.value = Math.round(h.marketValueIdr).toLocaleString('id-ID');
+            rdpuSellAll = true;
+            updatePreview();
+          });
+        }
+        if (destSwitch) {
+          destSwitch.addEventListener('click', (e) => {
+            const b = e.target.closest('[data-dest]');
+            if (!b) return;
+            rdpuSellDest = b.dataset.dest === 'cash' ? 'cash' : 'rdn';
+            destSwitch.querySelectorAll('.ad-dest-btn').forEach((btn) => {
+              btn.classList.toggle('active', btn.dataset.dest === rdpuSellDest);
+            });
+            updatePreview();
+          });
+        }
+        if (totalEl) {
+          totalEl.addEventListener('input', () => {
+            rdpuSellAll = false;
+          });
+        }
+        if (cagrEl) {
+          cagrEl.addEventListener('input', () => updatePreview());
+        }
+      }
+      // Group 4B-2: Bonds & Dana Darurat (Buy / Sell)
       else {
         fieldsEl.innerHTML = `
           ${tickerFieldHtml}
@@ -2597,6 +3143,27 @@
         bindIdxAutocomplete();
       } else if (isUsEquity) {
         bindUsAutocomplete();
+      } else if (isRdpu) {
+        const tEl = document.getElementById('ad-f-ticker');
+        const acEl = document.getElementById('ad-ticker-ac');
+        const updateRdpuSellContext = (prodName) => {
+          rdpuSellAll = false;
+          const h = getActiveRdpuHolding(prodName);
+          const hintEl = document.getElementById('ad-rdpu-sell-hint');
+          const btnEl = document.getElementById('ad-rdpu-sell-all');
+          if (hintEl) {
+            hintEl.innerHTML = h
+              ? `Nilai aktif: <strong>${ctx.escapeHtml(ctx.formatRp(h.marketValueIdr))}</strong>`
+              : (prodName ? 'Belum ada posisi aktif' : 'Pilih produk RDPU');
+          }
+          if (btnEl) btnEl.disabled = !h || h.marketValueIdr <= 0;
+          updatePreview();
+        };
+        if (tEl && acEl) {
+          bindRdpuProductAutocomplete(tEl, acEl, currentData.holdings, currentAction === 'sell', (prod) => {
+            updateRdpuSellContext(prod);
+          });
+        }
       }
 
       updatePreview();
@@ -2608,12 +3175,14 @@
       const priceEl = document.getElementById('ad-f-price');
       const fxEl = document.getElementById('ad-f-fx');
       const totalEl = document.getElementById('ad-f-total');
+      const cagrEl = document.getElementById('ad-f-cagr');
       return {
         ticker: tickerEl ? tickerEl.value.trim() : '',
         qty: qtyEl ? qtyEl.value.trim() : '',
         price: priceEl ? priceEl.value.trim() : '',
         fx: fxEl ? fxEl.value.trim() : '',
-        total: totalEl ? totalEl.value.trim() : ''
+        total: totalEl ? totalEl.value.trim() : '',
+        cagr: cagrEl ? cagrEl.value.trim() : ''
       };
     }
 
@@ -2622,13 +3191,26 @@
       const feeIdr = Math.max(0, parseIdrInput(feeInput ? feeInput.value : '') || 0);
       const txDate = (document.getElementById('ad-tx-date') || {}).value || store.getTodayIso();
       const rawNote = ((document.getElementById('ad-tx-note') || {}).value || '').trim();
-      const sellDest = isBtc ? btcSellDest : (isSahamId ? sahamSellDest : (isUsEquity ? usSellDest : 'rdn'));
-      const attachDest = ((isBtc || isSahamId || isUsEquity) && currentAction === 'sell')
+      const sellDest = isBtc ? btcSellDest : (isSahamId ? sahamSellDest : (isUsEquity ? usSellDest : (isRdpu ? rdpuSellDest : 'rdn')));
+      const attachDest = ((isBtc || isSahamId || isUsEquity || isRdpu) && currentAction === 'sell')
         ? sellDest
         : ((isUsEquity && currentAction === 'dividend') ? usDivDest : null);
-      const note = (attachDest && store.attachSellDestinationTag)
-        ? store.attachSellDestinationTag(rawNote, attachDest)
-        : rawNote;
+
+      const parsedCagr = isRdpu ? parseFlexNumber(v.cagr) : NaN;
+      const rdpuCagr = isFinite(parsedCagr) && parsedCagr >= 0 && parsedCagr <= 50
+        ? Math.round(parsedCagr * 100) / 100
+        : (store.RDPU_DEFAULT_CAGR || 4.7);
+
+      let note = rawNote;
+      if (isRdpu && store.buildRdpuNote) {
+        note = store.buildRdpuNote(rawNote, {
+          destination: currentAction === 'sell' ? rdpuSellDest : 'rdn',
+          sellAll: currentAction === 'sell' && rdpuSellAll,
+          cagr: currentAction === 'buy' ? rdpuCagr : undefined
+        });
+      } else if (attachDest && store.attachSellDestinationTag) {
+        note = store.attachSellDestinationTag(rawNote, attachDest);
+      }
 
       let quantity = 0;
       let pricePerUnit = 0;
@@ -2698,6 +3280,7 @@
         fx_rate_idr: fxRateIdr,
         total_idr: totalIdr,
         totalUsd,
+        rdpuCagr: isRdpu ? rdpuCagr : null,
         fee_idr: currentAction === 'dividend' ? 0 : Math.round(feeIdr),
         currency: cfg.currency,
         tx_date: txDate,
@@ -2708,6 +3291,31 @@
     function updatePreview() {
       if (!previewEl) return;
       const p = computeFormPayload();
+      if (isRdpu) {
+        if (p.action_type === 'buy') {
+          const actualCost = p.total_idr + p.fee_idr;
+          const cagrPct = p.rdpuCagr != null ? p.rdpuCagr : 4.7;
+          const proj1Yr = Math.round(actualCost * (1 + cagrPct / 100));
+          previewEl.innerHTML = `
+            <span class="ad-calc-label">Estimasi 1 Tahun (${ctx.escapeHtml(formatNumberId(cagrPct, 2))}%)</span>
+            <div class="ad-calc-values">
+              <strong class="ad-calc-idr">${ctx.escapeHtml(ctx.formatRp(proj1Yr))}</strong>
+              <span class="ad-calc-usd">Total Modal: ${ctx.escapeHtml(ctx.formatRp(actualCost))}</span>
+            </div>
+          `;
+          return;
+        }
+        const netIdr = Math.max(0, p.total_idr - p.fee_idr);
+        const destText = rdpuSellDest === 'cash' ? 'ke Sisa Kas' : 'ke Saldo RDPU';
+        previewEl.innerHTML = `
+          <span class="ad-calc-label">Estimasi Dana Diterima</span>
+          <div class="ad-calc-values">
+            <strong class="ad-calc-idr">${ctx.escapeHtml(ctx.formatRp(netIdr))}</strong>
+            <span class="ad-calc-usd">${rdpuSellAll ? 'Jual Semua · ' : ''}${ctx.escapeHtml(destText)}</span>
+          </div>
+        `;
+        return;
+      }
       if (isBtc) {
         const netIdr = p.action_type === 'buy'
           ? p.total_idr + p.fee_idr
@@ -2931,6 +3539,24 @@
           ctx.showToast('Nominal transaksi harus lebih dari 0');
           return;
         }
+        if (isRdpu) {
+          if (p.action_type === 'buy') {
+            if (maxRdpuBuyIdr <= 0) {
+              ctx.showToast('Saldo Tersedia RDPU Rp 0 — tambah alokasi RDPU di Cashflow/Aset Awal');
+              return;
+            }
+            if ((p.total_idr + p.fee_idr) > maxRdpuBuyIdr) {
+              ctx.showToast(`Nominal beli (${ctx.formatRp(p.total_idr + p.fee_idr)}) melebihi Saldo Tersedia (${ctx.formatRp(maxRdpuBuyIdr)})`);
+              return;
+            }
+          } else if (p.action_type === 'sell') {
+            const activeH = getActiveRdpuHolding(p.ticker);
+            if (!isEdit && (!activeH || activeH.costIdr <= 0)) {
+              ctx.showToast(`Belum ada posisi aktif ${p.ticker} untuk dijual`);
+              return;
+            }
+          }
+        }
         if (isBtc) {
           if (p.price_per_unit <= 0) {
             ctx.showToast('Masukkan harga BTC (Rp) yang valid');
@@ -3150,6 +3776,37 @@
           render();
           ctx.showToast(`Pilih transaksi beli ${ticker || uiState.assetName} yang ingin diedit`);
         }
+      } else if (action === 'edit-rdpu-purchase') {
+        const ticker = String(target.dataset.ticker || '').trim().toUpperCase();
+        const store = global.AssetJournalStore;
+        const txs = store.getTransactionsForAsset('RDPU')
+          .filter((t) => t.action_type === 'buy' && String(t.ticker || '').trim().toUpperCase() === ticker);
+        if (txs.length === 1) {
+          openTransactionModal(txs[0]);
+        } else {
+          uiState.subTab = 'journal';
+          render();
+          ctx.showToast(`Pilih transaksi beli ${target.dataset.ticker || 'RDPU'} yang ingin diedit`);
+        }
+      } else if (action === 'calibrate-rdpu') {
+        openRdpuCalibrationModal(target.dataset.ticker);
+      } else if (action === 'open-rdpu-sip') {
+        openRdpuSipModal();
+      } else if (action === 'execute-rdpu-sip') {
+        const store = global.AssetJournalStore;
+        if (!store || !store.executeRdpuSipForCurrentMonth) return;
+        target.disabled = true;
+        target.textContent = 'Mencatat...';
+        store.executeRdpuSipForCurrentMonth(ctx.getUsdRate()).then((res) => {
+          render();
+          if (res && res.ok) {
+            ctx.showToast(res.synced ? 'SIP RDPU bulan ini dicatat & tersinkron ke cloud' : 'SIP RDPU bulan ini dicatat (lokal)');
+          } else if (res && res.insufficientBalance) {
+            ctx.showToast(`Saldo Tersedia RDPU (${ctx.formatRp(res.availableBalanceIdr)}) kurang dari nominal SIP (${ctx.formatRp(res.requiredIdr)})`);
+          } else {
+            ctx.showToast((res && res.error) || 'Gagal mengeksekusi SIP RDPU');
+          }
+        });
       }
     });
   }

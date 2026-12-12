@@ -104,9 +104,9 @@
       unitLabel: 'Unit',
       lotMultiplier: 1,
       hasTicker: true,
-      tickerOptional: true,
-      tickerLabel: 'Nama Produk (opsional)',
-      tickerPlaceholder: 'cth: Sucorinvest MMF, Bibit RDPU',
+      tickerOptional: false,
+      tickerLabel: 'Nama Produk RDPU',
+      tickerPlaceholder: 'cth: Sucorinvest Money Market Fund',
       defaultTicker: 'RDPU',
       dividendLabel: 'Dividen / Bagi Hasil',
       accentColor: '#10B981'
@@ -152,7 +152,36 @@
   const IDX_PRICE_TTL_MS = 2 * 60 * 1000;
   const US_PRICES_STORAGE_KEY = 'my_cashflow_us_prices_v1';
   const US_PRICE_TTL_MS = 2 * 60 * 1000;
+  const RDPU_CALIB_STORAGE_KEY = 'my_cashflow_rdpu_calib_v1';
+  const RDPU_SIP_STORAGE_KEY = 'my_cashflow_rdpu_sip_v1';
+  const RDPU_SIP_TICKER = '__RDPU_SIP_CONFIG__';
+  const RDPU_DEFAULT_CAGR = 4.7;
   const SELL_TO_CASH_TAG = '[SISA_KAS]';
+  const SELL_ALL_TAG = '[SELL_ALL]';
+
+  // 20 Produk Reksa Dana Pasar Uang (RDPU) Populer di Indonesia
+  const RDPU_POPULAR_PRODUCTS = [
+    { name: 'Bahana Likuid Syariah', category: 'Syariah' },
+    { name: 'Sucorinvest Money Market Fund', category: 'Konvensional' },
+    { name: 'Sucorinvest Sharia Money Market Fund', category: 'Syariah' },
+    { name: 'Manulife Dana Kas II', category: 'Konvensional' },
+    { name: 'Manulife Dana Kas Syariah', category: 'Syariah' },
+    { name: 'Batavia Dana Kas Maxima', category: 'Konvensional' },
+    { name: 'TRIM Kas 2', category: 'Konvensional' },
+    { name: 'Trimegah Kas Syariah', category: 'Syariah' },
+    { name: 'BRI Seruni Pasar Uang III', category: 'Konvensional' },
+    { name: 'BRI Seruni Pasar Uang Syariah', category: 'Syariah' },
+    { name: 'BNI-AM Dana Likuid', category: 'Konvensional' },
+    { name: 'Majoris Pasar Uang Syariah Indonesia', category: 'Syariah' },
+    { name: 'Danamas Rupiah Plus', category: 'Konvensional' },
+    { name: 'Mandiri Investa Pasar Uang', category: 'Konvensional' },
+    { name: 'Schroder Dana Likuid', category: 'Konvensional' },
+    { name: 'Eastspring Investments Cash Reserve', category: 'Konvensional' },
+    { name: 'Syailendra Dana Kas', category: 'Konvensional' },
+    { name: 'BNP Paribas Rupiah Plus', category: 'Konvensional' },
+    { name: 'Insight Money', category: 'Konvensional' },
+    { name: 'Principal Cash Fund', category: 'Konvensional' }
+  ];
 
   // 48 US ETF Paling Populer (S&P 500, Nasdaq, Dividend, Syariah, Sektor, Obligasi, Komoditas & Kripto)
   const US_POPULAR_ETFS = [
@@ -491,6 +520,9 @@
     error: null
   };
 
+  let rdpuCalibrations = {}; // key: productUpper -> { valueIdr, dateIso, offsetIdr }
+  let rdpuSipConfig = null;  // { enabled, product, amountIdr, dayOfMonth, cagr, lastExecutedYm, updatedAt }
+
   // Callbacks wired from app.js
   let hooks = {
     getSupabase: () => null,
@@ -509,8 +541,25 @@
     return Boolean(tx && (tx.action_type === 'sell' || tx.action_type === 'dividend') && String(tx.note || '').includes(SELL_TO_CASH_TAG));
   }
 
+  function isSellAllTag(tx) {
+    return Boolean(tx && tx.action_type === 'sell' && String(tx.note || '').includes(SELL_ALL_TAG));
+  }
+
+  function getRdpuCagr(tx) {
+    const m = /\[CAGR:([0-9]+(?:\.[0-9]+)?)\]/i.exec(String((tx && tx.note) || ''));
+    if (m) {
+      const val = Number(m[1]);
+      if (isFinite(val) && val >= 0 && val <= 50) return val;
+    }
+    return RDPU_DEFAULT_CAGR;
+  }
+
   function stripInternalTags(note) {
-    return String(note || '').replace(/\[SISA_KAS\]\s*/g, '').trim();
+    return String(note || '')
+      .replace(/\[SISA_KAS\]\s*/g, '')
+      .replace(/\[SELL_ALL\]\s*/g, '')
+      .replace(/\[CAGR:[0-9]+(?:\.[0-9]+)?\]\s*/gi, '')
+      .trim();
   }
 
   function attachSellDestinationTag(note, destination) {
@@ -519,6 +568,231 @@
       return clean ? `${SELL_TO_CASH_TAG} ${clean}` : SELL_TO_CASH_TAG;
     }
     return clean;
+  }
+
+  function buildRdpuNote(rawNote, opts = {}) {
+    const clean = stripInternalTags(rawNote);
+    const tags = [];
+    if (opts.destination === 'cash') tags.push(SELL_TO_CASH_TAG);
+    if (opts.sellAll) tags.push(SELL_ALL_TAG);
+    if (typeof opts.cagr === 'number' && isFinite(opts.cagr) && opts.cagr >= 0) {
+      const rounded = Math.round(opts.cagr * 100) / 100;
+      tags.push(`[CAGR:${rounded}]`);
+    }
+    const prefix = tags.join(' ');
+    if (prefix && clean) return `${prefix} ${clean}`;
+    return prefix || clean;
+  }
+
+  function daysBetweenIso(fromIso, toIso) {
+    const f = String(fromIso || '').slice(0, 10);
+    const t = String(toIso || getTodayIso()).slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(f) || !/^\d{4}-\d{2}-\d{2}$/.test(t)) return 0;
+    const a = new Date(`${f}T00:00:00Z`);
+    const b = new Date(`${t}T00:00:00Z`);
+    if (isNaN(a.getTime()) || isNaN(b.getTime())) return 0;
+    return Math.max(0, Math.floor((b.getTime() - a.getTime()) / 86400000));
+  }
+
+  function computeRdpuLotValue(modalIdr, cagrPct, fromDateIso, toDateIso) {
+    const m = Math.max(0, Number(modalIdr) || 0);
+    if (m <= 0) return 0;
+    const rate = Math.max(0, Number(cagrPct) || 0);
+    const days = daysBetweenIso(fromDateIso, toDateIso || getTodayIso());
+    if (days <= 0 || rate <= 0) return m;
+    return m * Math.pow(1 + rate / 100, days / 365);
+  }
+
+  function loadRdpuExtras() {
+    try {
+      const rawCal = localStorage.getItem(RDPU_CALIB_STORAGE_KEY);
+      if (rawCal) {
+        const parsed = JSON.parse(rawCal);
+        if (parsed && typeof parsed === 'object') rdpuCalibrations = parsed;
+      }
+    } catch (err) {
+      rdpuCalibrations = {};
+    }
+    try {
+      const rawSip = localStorage.getItem(RDPU_SIP_STORAGE_KEY);
+      if (rawSip) {
+        const parsed = JSON.parse(rawSip);
+        if (parsed && typeof parsed === 'object') rdpuSipConfig = normalizeRdpuSipConfig(parsed);
+      }
+    } catch (err) {
+      rdpuSipConfig = null;
+    }
+  }
+
+  function saveRdpuCalibrations() {
+    try {
+      localStorage.setItem(RDPU_CALIB_STORAGE_KEY, JSON.stringify(rdpuCalibrations));
+    } catch (err) {}
+  }
+
+  function normalizeRdpuSipConfig(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const product = String(raw.product || '').trim();
+    const amountIdr = Math.max(0, Math.round(Number(raw.amountIdr) || 0));
+    const dayOfMonth = Math.min(28, Math.max(1, Math.round(Number(raw.dayOfMonth) || 25)));
+    const cagrRaw = Number(raw.cagr);
+    const cagr = isFinite(cagrRaw) && cagrRaw >= 0 && cagrRaw <= 50
+      ? Math.round(cagrRaw * 100) / 100
+      : RDPU_DEFAULT_CAGR;
+    const lastExecutedYm = /^\d{4}-\d{2}$/.test(String(raw.lastExecutedYm || ''))
+      ? String(raw.lastExecutedYm)
+      : null;
+    return {
+      enabled: Boolean(raw.enabled),
+      product,
+      amountIdr,
+      dayOfMonth,
+      cagr,
+      lastExecutedYm,
+      updatedAt: raw.updatedAt || new Date().toISOString()
+    };
+  }
+
+  function hydrateRdpuSipFromEntries() {
+    const sipRow = entries.find((e) => e.asset_name === 'RDPU' && e.ticker === RDPU_SIP_TICKER);
+    if (!sipRow) return;
+    const rawNote = String(sipRow.note || '');
+    const prefix = '[RDPU_SIP]';
+    if (!rawNote.startsWith(prefix)) return;
+    try {
+      const parsed = JSON.parse(rawNote.slice(prefix.length));
+      const normalized = normalizeRdpuSipConfig(parsed);
+      if (normalized) {
+        const localTs = rdpuSipConfig && rdpuSipConfig.updatedAt ? new Date(rdpuSipConfig.updatedAt).getTime() : 0;
+        const remoteTs = normalized.updatedAt ? new Date(normalized.updatedAt).getTime() : 0;
+        if (!rdpuSipConfig || remoteTs >= localTs) {
+          rdpuSipConfig = normalized;
+          try {
+            localStorage.setItem(RDPU_SIP_STORAGE_KEY, JSON.stringify(rdpuSipConfig));
+          } catch (err) {}
+        }
+      }
+    } catch (err) {}
+  }
+
+  function getRdpuSipConfig() {
+    return rdpuSipConfig ? { ...rdpuSipConfig } : {
+      enabled: false,
+      product: '',
+      amountIdr: 0,
+      dayOfMonth: 25,
+      cagr: RDPU_DEFAULT_CAGR,
+      lastExecutedYm: null,
+      updatedAt: null
+    };
+  }
+
+  async function saveRdpuSipConfig(cfgInput) {
+    const next = normalizeRdpuSipConfig({
+      ...cfgInput,
+      updatedAt: new Date().toISOString()
+    });
+    rdpuSipConfig = next;
+    try {
+      localStorage.setItem(RDPU_SIP_STORAGE_KEY, JSON.stringify(next));
+    } catch (err) {}
+
+    // Sync SIP config to Supabase via hidden metadata row in asset_journal
+    const existingSipRow = entries.find((e) => e.asset_name === 'RDPU' && e.ticker === RDPU_SIP_TICKER);
+    const payload = {
+      asset_name: 'RDPU',
+      action_type: 'dividend',
+      ticker: RDPU_SIP_TICKER,
+      quantity: 0,
+      price_per_unit: 0,
+      fx_rate_idr: 1,
+      total_idr: 0,
+      fee_idr: 0,
+      currency: 'IDR',
+      tx_date: getTodayIso(),
+      note: '[RDPU_SIP]' + JSON.stringify(next)
+    };
+    if (existingSipRow) {
+      await updateTransaction(existingSipRow.id, payload);
+    } else {
+      await createTransaction(payload);
+    }
+    return { ok: true, config: { ...next } };
+  }
+
+  function isRdpuSipDue(nowDate = new Date()) {
+    const sip = rdpuSipConfig;
+    if (!sip || !sip.enabled || !sip.product || !(sip.amountIdr > 0)) return false;
+    const yr = nowDate.getFullYear();
+    const mo = String(nowDate.getMonth() + 1).padStart(2, '0');
+    const currentYm = `${yr}-${mo}`;
+    if (sip.lastExecutedYm === currentYm) return false;
+    return nowDate.getDate() >= (sip.dayOfMonth || 1);
+  }
+
+  async function executeRdpuSipForCurrentMonth(liveUsdRate) {
+    const sip = rdpuSipConfig;
+    if (!sip || !sip.enabled || !sip.product || !(sip.amountIdr > 0)) {
+      return { ok: false, error: 'Jadwal SIP belum diatur' };
+    }
+    const now = new Date();
+    const currentYm = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    if (sip.lastExecutedYm === currentYm) {
+      return { ok: false, error: 'SIP bulan ini sudah dieksekusi' };
+    }
+    const portfolio = computeAssetPortfolio('RDPU', liveUsdRate);
+    if (portfolio.availableBalanceIdr < sip.amountIdr) {
+      return {
+        ok: false,
+        insufficientBalance: true,
+        availableBalanceIdr: portfolio.availableBalanceIdr,
+        requiredIdr: sip.amountIdr,
+        error: 'Saldo Tersedia RDPU tidak mencukupi untuk eksekusi SIP bulan ini'
+      };
+    }
+
+    const txRes = await createTransaction({
+      asset_name: 'RDPU',
+      action_type: 'buy',
+      ticker: sip.product,
+      quantity: 1,
+      price_per_unit: sip.amountIdr,
+      fx_rate_idr: 1,
+      total_idr: sip.amountIdr,
+      fee_idr: 0,
+      currency: 'IDR',
+      tx_date: getTodayIso(),
+      note: buildRdpuNote('SIP Bulanan', { cagr: sip.cagr })
+    });
+
+    if (txRes && txRes.ok) {
+      await saveRdpuSipConfig({ ...sip, lastExecutedYm: currentYm });
+    }
+    return txRes;
+  }
+
+  function getRdpuCalibration(tickerKey) {
+    const key = String(tickerKey || '').trim().toUpperCase();
+    const item = rdpuCalibrations[key];
+    return item && typeof item.valueIdr === 'number' && isFinite(item.valueIdr) ? item : null;
+  }
+
+  function setRdpuCalibration(tickerKey, actualValueIdr, cagrEstimateIdr) {
+    const key = String(tickerKey || '').trim().toUpperCase();
+    if (!key) return;
+    if (actualValueIdr === null || actualValueIdr === '' || !isFinite(Number(actualValueIdr)) || Number(actualValueIdr) < 0) {
+      delete rdpuCalibrations[key];
+    } else {
+      const val = Math.round(Number(actualValueIdr));
+      const est = Math.round(Number(cagrEstimateIdr) || 0);
+      rdpuCalibrations[key] = {
+        valueIdr: val,
+        dateIso: getTodayIso(),
+        offsetIdr: val - est
+      };
+    }
+    saveRdpuCalibrations();
+    hooks.onChange();
   }
 
   function loadBtcPriceCache() {
@@ -1471,6 +1745,7 @@
       });
 
       entries = Array.from(mergedMap.values());
+      hydrateRdpuSipFromEntries();
       saveLocal();
       hooks.onChange();
       return true;
@@ -1521,11 +1796,15 @@
     unsubscribeRealtime();
     entries = [];
     manualPrices = {};
+    rdpuCalibrations = {};
+    rdpuSipConfig = null;
     pendingQueue = { upserts: [], deletes: [] };
     try {
       localStorage.removeItem(JOURNAL_STORAGE_KEY);
       localStorage.removeItem(PRICES_STORAGE_KEY);
       localStorage.removeItem(PENDING_SYNC_KEY);
+      localStorage.removeItem(RDPU_CALIB_STORAGE_KEY);
+      localStorage.removeItem(RDPU_SIP_STORAGE_KEY);
     } catch (err) {}
     hooks.onChange();
   }
@@ -1667,7 +1946,7 @@
   function getTransactionsForAsset(assetName) {
     const target = String(assetName || '').trim().toLowerCase();
     return entries
-      .filter((e) => String(e.asset_name || '').trim().toLowerCase() === target)
+      .filter((e) => String(e.asset_name || '').trim().toLowerCase() === target && e.ticker !== RDPU_SIP_TICKER)
       .sort((a, b) => {
         const dateCmp = String(b.tx_date || '').localeCompare(String(a.tx_date || ''));
         if (dateCmp !== 0) return dateCmp;
@@ -1680,6 +1959,8 @@
     const isBtc = cfg.name === 'BTC';
     const isSahamId = cfg.group === 'saham_id';
     const isUsEquity = cfg.group === 'us_equity';
+    const isRdpu = cfg.name === 'RDPU';
+    const todayIso = opts.asOfDate || getTodayIso();
     const txNewestFirst = getTransactionsForAsset(cfg.name);
     // Replay chronologically (oldest first) for accurate average cost & realized P/L
     const txChrono = [...txNewestFirst].reverse();
@@ -1709,7 +1990,8 @@
           dividendIdr: 0,
           lastBuyPrice: 0,
           lastFxRate: tx.fx_rate_idr || lastKnownFxRate || DEFAULT_USD_RATE,
-          txCount: 0
+          txCount: 0,
+          rdpuLots: []
         });
       }
       const h = holdingsMap.get(mapKey);
@@ -1719,12 +2001,19 @@
       if (tx.action_type === 'buy') {
         const totalCostIdr = toNum(tx.total_idr, 0) + toNum(tx.fee_idr, 0);
         if (cfg.subGroup === 'idr_fund') {
-          // Bonds & RDPU: track by Rupiah modal (qty defaults to 1 if not specified)
+          // Bonds, Dana Darurat & RDPU: track by Rupiah modal (qty defaults to 1 if not specified)
           const addQty = tx.quantity > 0 ? tx.quantity : 1;
           h.qty += addQty;
           h.costIdr += totalCostIdr;
           h.costNative += totalCostIdr;
           h.lastBuyPrice = tx.price_per_unit > 0 ? tx.price_per_unit : totalCostIdr;
+          if (isRdpu && totalCostIdr > 0) {
+            h.rdpuLots.push({
+              modalIdr: totalCostIdr,
+              cagr: getRdpuCagr(tx),
+              txDate: tx.tx_date
+            });
+          }
         } else {
           h.qty += tx.quantity;
           h.costIdr += totalCostIdr;
@@ -1740,10 +2029,47 @@
         }
       } else if (tx.action_type === 'sell') {
         const netProceedsIdr = Math.max(0, toNum(tx.total_idr, 0) - toNum(tx.fee_idr, 0));
-        if ((isBtc || isSahamId || isUsEquity) && isSellToCash(tx)) {
+        if ((isBtc || isSahamId || isUsEquity || isRdpu) && isSellToCash(tx)) {
           withdrawnToCashIdr += netProceedsIdr;
         }
-        if (cfg.subGroup === 'idr_fund') {
+        if (isRdpu) {
+          const estValAtSell = h.rdpuLots.reduce(
+            (acc, lot) => acc + computeRdpuLotValue(lot.modalIdr, lot.cagr, lot.txDate, tx.tx_date),
+            0
+          );
+          const sellNominal = toNum(tx.total_idr, 0);
+          if (h.costIdr <= 0) {
+            h.realizedPlIdr += netProceedsIdr;
+            totalRealizedPlIdr += netProceedsIdr;
+          } else if (isSellAllTag(tx) || estValAtSell <= 0 || sellNominal >= estValAtSell - 1) {
+            const soldCost = h.costIdr;
+            const realized = netProceedsIdr - soldCost;
+            h.realizedPlIdr += realized;
+            totalRealizedPlIdr += realized;
+            h.qty = 0;
+            h.costIdr = 0;
+            h.costNative = 0;
+            h.rdpuLots = [];
+          } else {
+            const ratio = Math.min(1, sellNominal / estValAtSell);
+            const soldCost = h.costIdr * ratio;
+            const realized = netProceedsIdr - soldCost;
+            h.realizedPlIdr += realized;
+            totalRealizedPlIdr += realized;
+            h.costIdr = Math.max(0, h.costIdr - soldCost);
+            h.costNative = h.costIdr;
+            h.rdpuLots.forEach((lot) => {
+              lot.modalIdr = Math.max(0, lot.modalIdr * (1 - ratio));
+            });
+            h.rdpuLots = h.rdpuLots.filter((lot) => lot.modalIdr > 0.5);
+            if (h.costIdr <= 1) {
+              h.qty = 0;
+              h.costIdr = 0;
+              h.costNative = 0;
+              h.rdpuLots = [];
+            }
+          }
+        } else if (cfg.subGroup === 'idr_fund') {
           // Reduce modal proportionally or by sold nominal
           const soldCost = h.costIdr > 0 ? Math.min(h.costIdr, toNum(tx.total_idr, 0)) : 0;
           const realized = netProceedsIdr - soldCost;
@@ -1808,13 +2134,14 @@
       const isActive = cfg.subGroup === 'idr_fund' ? h.costIdr > 0 : h.qty > 1e-10;
       if (!isActive) return;
 
-      const manualVal = isBtc ? null : getManualPrice(cfg.name, h.ticker);
+      const manualVal = (isBtc || isRdpu) ? null : getManualPrice(cfg.name, h.ticker);
       let avgPrice = 0;
       let currentPrice = 0;
       let marketValueIdr = 0;
       let marketValueUsd = null;
       let hasManualPrice = manualVal !== null;
       let hasLivePrice = false;
+      let rdpuMeta = null;
 
       if (cfg.group === 'saham_id') {
         const shares = h.qty * 100;
@@ -1857,8 +2184,32 @@
         currentPrice = hasManualPrice ? manualVal : effectiveUsdRate;
         marketValueUsd = h.qty;
         marketValueIdr = h.qty * currentPrice;
+      } else if (isRdpu) {
+        const rawCagrValue = h.rdpuLots.reduce(
+          (acc, lot) => acc + computeRdpuLotValue(lot.modalIdr, lot.cagr, lot.txDate, todayIso),
+          0
+        );
+        const weightedCagr = h.costIdr > 0
+          ? h.rdpuLots.reduce((acc, lot) => acc + (lot.modalIdr * lot.cagr), 0) / h.costIdr
+          : RDPU_DEFAULT_CAGR;
+        const calib = getRdpuCalibration(h.ticker);
+        avgPrice = h.costIdr;
+        if (calib) {
+          marketValueIdr = Math.max(0, rawCagrValue + (Number(calib.offsetIdr) || 0));
+          hasManualPrice = true;
+        } else {
+          marketValueIdr = rawCagrValue;
+          hasManualPrice = false;
+        }
+        currentPrice = marketValueIdr;
+        rdpuMeta = {
+          avgCagr: Math.round(weightedCagr * 100) / 100,
+          cagrEstimateIdr: Math.round(rawCagrValue),
+          isCalibrated: Boolean(calib),
+          calibratedDate: calib ? calib.dateIso : null
+        };
       } else {
-        // RDPU & Bonds: manualVal represents current market valuation in Rp
+        // Bonds & Dana Darurat: manualVal represents current market valuation in Rp
         avgPrice = h.costIdr;
         currentPrice = hasManualPrice ? manualVal : h.costIdr;
         marketValueIdr = currentPrice;
@@ -1886,7 +2237,8 @@
         unrealizedPlPct,
         realizedPlIdr: Math.round(h.realizedPlIdr),
         dividendIdr: Math.round(h.dividendIdr),
-        effectiveUsdRate
+        effectiveUsdRate,
+        rdpuMeta
       });
     });
 
@@ -1928,6 +2280,8 @@
       btcMarket: isBtc ? getBtcMarketState() : null,
       idxMarket: isSahamId ? getIdxMarketState() : null,
       usMarket: isUsEquity ? getUsMarketState() : null,
+      rdpuSip: isRdpu ? getRdpuSipConfig() : null,
+      rdpuSipDue: isRdpu ? isRdpuSipDue() : false,
       buyTxCount: buyTransactions.length,
       singleBuyTx: buyTransactions.length === 1 ? buyTransactions[0] : null,
       holdings: activeHoldings,
@@ -1942,6 +2296,8 @@
       ...options
     };
     loadLocal();
+    loadRdpuExtras();
+    hydrateRdpuSipFromEntries();
     loadBtcPriceCache();
     startBtcAutoRefresh();
     loadIdxPriceCache();
@@ -1959,12 +2315,25 @@
     US_POPULAR_ETFS,
     US_POPULAR_STOCKS,
     getUsTickerName,
+    RDPU_POPULAR_PRODUCTS,
+    RDPU_DEFAULT_CAGR,
     init,
     getAssetConfig,
     isSupportedAssetName,
     getTodayIso,
     isSellToCash,
     isToCash,
+    isSellAllTag,
+    getRdpuCagr,
+    buildRdpuNote,
+    daysBetweenIso,
+    computeRdpuLotValue,
+    getRdpuCalibration,
+    setRdpuCalibration,
+    getRdpuSipConfig,
+    saveRdpuSipConfig,
+    isRdpuSipDue,
+    executeRdpuSipForCurrentMonth,
     stripInternalTags,
     attachSellDestinationTag,
     fetchBtcIdrPrice,
