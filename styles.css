@@ -2546,6 +2546,19 @@ button, input, select {
   box-shadow: 0 1px 4px rgba(37, 99, 235, 0.14);
 }
 
+.preset-chips.is-emergency .preset-chip:hover {
+  border-color: rgba(16, 185, 129, 0.5);
+  background: rgba(16, 185, 129, 0.06);
+  color: #047857;
+}
+
+.preset-chips.is-emergency .preset-chip.active {
+  border-color: #10B981;
+  background: rgba(16, 185, 129, 0.12);
+  color: #047857;
+  box-shadow: 0 1px 4px rgba(16, 185, 129, 0.16);
+}
+
 .preset-chip:active {
   transform: scale(0.96);
 }

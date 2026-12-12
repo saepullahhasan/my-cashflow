@@ -2617,7 +2617,11 @@
     if (shell) shell.style.overflow = '';
   }
 
-  const INVESTMENT_NAME_PRESETS = ['Bonds', 'BTC', 'Gold', 'RDPU', 'Saham ID', 'US ETF', 'US Stock'];
+  const ALLOC_NAME_PRESETS = {
+    investment: ['Bonds', 'BTC', 'Gold', 'RDPU', 'Saham ID', 'US ETF', 'US Stock'],
+    emergency: ['Dana Darurat', 'USD Cash']
+  };
+  const ALL_ALLOC_PRESET_NAMES = Object.values(ALLOC_NAME_PRESETS).flat();
 
   function openItemEditor(monthId, section, itemId = null) {
     const month = state.months.find((m) => m.id === monthId);
@@ -2635,7 +2639,7 @@
 
     const getNamePlaceholder = (type) => {
       if (!isAlloc) return 'Contoh: Gaji Bulanan, Bonus, Side';
-      if (type === 'emergency') return 'Contoh: Dana Darurat, USD Cash';
+      if (type === 'emergency') return 'Ketik nama pos dana darurat kustom...';
       if (type === 'investment') return 'Ketik nama pos investasi kustom...';
       return 'Contoh: Biaya Hidup, Tempat Tinggal, Lifestyle & Hobi';
     };
@@ -2668,14 +2672,7 @@
 
         <div class="field">
           <label for="f-name">Nama Pos</label>
-          ${isAlloc ? `
-            <div class="preset-chips" id="f-invest-presets" ${initialType === 'investment' ? '' : 'hidden'}>
-              ${INVESTMENT_NAME_PRESETS.map((preset) => `
-                <button type="button" class="preset-chip" data-preset-val="${escapeHtml(preset)}">${escapeHtml(preset)}</button>
-              `).join('')}
-              <button type="button" class="preset-chip" data-preset-val="__other__">Lainnya</button>
-            </div>
-          ` : ''}
+          ${isAlloc ? `<div class="preset-chips" id="f-name-presets" hidden></div>` : ''}
           <input id="f-name" class="input-control${isAlloc ? ' preset-custom-input' : ''}" type="text"
             placeholder="${escapeHtml(getNamePlaceholder(initialType))}"
             value="${escapeHtml(initialName)}" />
@@ -2718,7 +2715,7 @@
     const amountInput = document.getElementById('f-amount');
     const previewEl = document.getElementById('f-amount-preview');
     const submitBtn = document.getElementById('btn-submit-item');
-    const presetsWrap = document.getElementById('f-invest-presets');
+    const presetsWrap = document.getElementById('f-name-presets');
     const typeInput = document.getElementById('f-type');
 
     let selectedPreset = null; // preset string, '__other__', or null
@@ -2730,40 +2727,15 @@
       });
     };
 
-    const syncAllocCategoryUi = (type, { isInitial = false } = {}) => {
-      if (!isAlloc) return;
-      if (submitBtn) submitBtn.className = getSubmitBtnClass(type);
-      nameInput.placeholder = getNamePlaceholder(type);
+    const renderPresetChipsForType = (type) => {
+      if (!presetsWrap) return;
+      const presets = ALLOC_NAME_PRESETS[type] || [];
+      presetsWrap.classList.toggle('is-emergency', type === 'emergency');
+      presetsWrap.innerHTML = [
+        ...presets.map((preset) => `<button type="button" class="preset-chip" data-preset-val="${escapeHtml(preset)}">${escapeHtml(preset)}</button>`),
+        '<button type="button" class="preset-chip" data-preset-val="__other__">Lainnya</button>'
+      ].join('');
 
-      if (type === 'investment') {
-        if (presetsWrap) presetsWrap.hidden = false;
-        nameInput.classList.add('preset-custom-input');
-        const trimmed = nameInput.value.trim();
-        const matched = INVESTMENT_NAME_PRESETS.find((p) => p.toLowerCase() === trimmed.toLowerCase());
-        if (matched) {
-          selectedPreset = matched;
-          nameInput.value = matched;
-          nameInput.hidden = true;
-        } else if (trimmed && (isInitial || selectedPreset === '__other__')) {
-          selectedPreset = '__other__';
-          nameInput.hidden = false;
-        } else {
-          selectedPreset = null;
-          nameInput.hidden = true;
-        }
-        syncPresetChipsUi();
-      } else {
-        if (presetsWrap) presetsWrap.hidden = true;
-        nameInput.classList.remove('preset-custom-input');
-        nameInput.hidden = false;
-      }
-    };
-
-    if (isAlloc) {
-      syncAllocCategoryUi(initialType, { isInitial: true });
-    }
-
-    if (presetsWrap) {
       presetsWrap.querySelectorAll('[data-preset-val]').forEach((chip) => {
         chip.addEventListener('click', () => {
           const val = chip.dataset.presetVal;
@@ -2771,7 +2743,7 @@
           syncPresetChipsUi();
           if (val === '__other__') {
             const curTrim = nameInput.value.trim();
-            if (INVESTMENT_NAME_PRESETS.some((p) => p.toLowerCase() === curTrim.toLowerCase())) {
+            if (ALL_ALLOC_PRESET_NAMES.some((p) => p.toLowerCase() === curTrim.toLowerCase())) {
               nameInput.value = '';
             }
             nameInput.hidden = false;
@@ -2782,6 +2754,47 @@
           }
         });
       });
+    };
+
+    const syncAllocCategoryUi = (type, { isInitial = false } = {}) => {
+      if (!isAlloc) return;
+      if (submitBtn) submitBtn.className = getSubmitBtnClass(type);
+      nameInput.placeholder = getNamePlaceholder(type);
+
+      const presets = ALLOC_NAME_PRESETS[type];
+      if (presets && presets.length) {
+        renderPresetChipsForType(type);
+        if (presetsWrap) presetsWrap.hidden = false;
+        nameInput.classList.add('preset-custom-input');
+        const trimmed = nameInput.value.trim();
+        const matched = presets.find((p) => p.toLowerCase() === trimmed.toLowerCase());
+        const isOtherCatPreset = ALL_ALLOC_PRESET_NAMES.some((p) => p.toLowerCase() === trimmed.toLowerCase());
+        if (matched) {
+          selectedPreset = matched;
+          nameInput.value = matched;
+          nameInput.hidden = true;
+        } else if (trimmed && !isOtherCatPreset && (isInitial || selectedPreset === '__other__')) {
+          selectedPreset = '__other__';
+          nameInput.hidden = false;
+        } else {
+          if (!isInitial && isOtherCatPreset) nameInput.value = '';
+          selectedPreset = null;
+          nameInput.hidden = true;
+        }
+        syncPresetChipsUi();
+      } else {
+        if (presetsWrap) presetsWrap.hidden = true;
+        nameInput.classList.remove('preset-custom-input');
+        if (!isInitial && selectedPreset && selectedPreset !== '__other__') {
+          nameInput.value = '';
+        }
+        selectedPreset = null;
+        nameInput.hidden = false;
+      }
+    };
+
+    if (isAlloc) {
+      syncAllocCategoryUi(initialType, { isInitial: true });
     }
 
     const updatePreview = () => {
@@ -2836,15 +2849,19 @@
     document.getElementById('item-editor-form').addEventListener('submit', (e) => {
       e.preventDefault();
       const currentType = isAlloc && typeInput ? typeInput.value : null;
-      const name = (isAlloc && currentType === 'investment' && selectedPreset && selectedPreset !== '__other__')
+      const hasPresets = Boolean(isAlloc && currentType && ALLOC_NAME_PRESETS[currentType]);
+      const name = (hasPresets && selectedPreset && selectedPreset !== '__other__')
         ? selectedPreset
         : nameInput.value.trim();
       const amount = parseAmountExpression(amountInput.value);
       const note = document.getElementById('f-note').value.trim();
       if (!name) {
-        showToast(isAlloc && currentType === 'investment'
+        const emptyMsg = currentType === 'investment'
           ? 'Pilih atau isi nama pos investasi terlebih dahulu'
-          : 'Nama pos wajib diisi');
+          : (currentType === 'emergency'
+            ? 'Pilih atau isi nama pos dana darurat terlebih dahulu'
+            : 'Nama pos wajib diisi');
+        showToast(emptyMsg);
         if (!nameInput.hidden) nameInput.focus();
         return;
       }
