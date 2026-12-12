@@ -2482,6 +2482,11 @@
   }
 
   function renderAll(opts = {}) {
+    try {
+      sessionStorage.setItem('my_cashflow_active_tab', state.activeTab);
+    } catch (err) {
+      // ignore storage errors
+    }
     renderHeaderMeta();
 
     // Update active tab visibility & nav buttons
@@ -3548,6 +3553,14 @@
   }
 
   function init() {
+    try {
+      const savedTab = sessionStorage.getItem('my_cashflow_active_tab');
+      if (['overview', 'cashflow', 'analytics', 'data'].includes(savedTab)) {
+        state.activeTab = savedTab;
+      }
+    } catch (err) {
+      // ignore storage errors
+    }
     loadState();
     loadFxCache();
     setupEvents();
