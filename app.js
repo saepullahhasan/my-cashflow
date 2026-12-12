@@ -631,10 +631,14 @@
       });
     }
 
-    // Group investment assets at top (A-Z), followed by non-investment/cash items (A-Z)
+    // Group investment assets at top (A-Z), other non-investment items next (A-Z), and Sisa Kas last
     instruments.sort((a, b) => {
-      const groupA = isPortfolioInvestmentAsset(a) ? 0 : 1;
-      const groupB = isPortfolioInvestmentAsset(b) ? 0 : 1;
+      const getGroup = (inst) => {
+        if (inst && (inst.isCash || inst.type === 'cash')) return 2;
+        return isPortfolioInvestmentAsset(inst) ? 0 : 1;
+      };
+      const groupA = getGroup(a);
+      const groupB = getGroup(b);
       if (groupA !== groupB) return groupA - groupB;
       return String(a.name || '').localeCompare(String(b.name || ''), 'id', { sensitivity: 'base' });
     });
