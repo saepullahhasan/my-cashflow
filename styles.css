@@ -2493,6 +2493,71 @@ button, input, select {
   color: var(--blue-dark);
 }
 
+.seg-btn.active[data-type-val="investment"] {
+  background: rgba(37, 99, 235, 0.08);
+  border-color: #2563EB;
+  color: #1D4ED8;
+}
+
+.seg-btn.active[data-type-val="emergency"] {
+  background: rgba(16, 185, 129, 0.10);
+  border-color: #10B981;
+  color: #047857;
+}
+
+.seg-btn.active[data-type-val="expense"] {
+  background: rgba(239, 68, 68, 0.08);
+  border-color: #EF4444;
+  color: #DC2626;
+}
+
+.preset-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.preset-chips[hidden] {
+  display: none;
+}
+
+.preset-chip {
+  border: 1.5px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 7px 12px;
+  border-radius: var(--radius-full);
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease, transform 0.12s ease;
+}
+
+.preset-chip:hover {
+  border-color: rgba(37, 99, 235, 0.45);
+  background: rgba(37, 99, 235, 0.05);
+  color: #1D4ED8;
+}
+
+.preset-chip.active {
+  border-color: #2563EB;
+  background: rgba(37, 99, 235, 0.10);
+  color: #1D4ED8;
+  box-shadow: 0 1px 4px rgba(37, 99, 235, 0.14);
+}
+
+.preset-chip:active {
+  transform: scale(0.96);
+}
+
+.preset-custom-input {
+  margin-top: 8px;
+}
+
+.preset-custom-input[hidden] {
+  display: none;
+}
+
 .checkbox-row {
   display: flex;
   align-items: center;
@@ -2520,6 +2585,34 @@ button, input, select {
   flex: 1;
   padding: 12px 16px;
   font-size: 14px;
+  transition: transform 0.14s ease, box-shadow 0.18s ease, background 0.18s ease, opacity 0.15s ease;
+}
+
+.sheet-footer .btn-primary.is-cat-investment {
+  background: linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%);
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.26);
+}
+
+.sheet-footer .btn-primary.is-cat-investment:hover {
+  box-shadow: 0 6px 16px rgba(37, 99, 235, 0.34);
+}
+
+.sheet-footer .btn-primary.is-cat-emergency {
+  background: linear-gradient(135deg, #10B981 0%, #059669 100%);
+  box-shadow: 0 4px 12px rgba(16, 185, 129, 0.26);
+}
+
+.sheet-footer .btn-primary.is-cat-emergency:hover {
+  box-shadow: 0 6px 16px rgba(16, 185, 129, 0.34);
+}
+
+.sheet-footer .btn-primary.is-cat-expense {
+  background: linear-gradient(135deg, #EF4444 0%, #DC2626 100%);
+  box-shadow: 0 4px 12px rgba(239, 68, 68, 0.26);
+}
+
+.sheet-footer .btn-primary.is-cat-expense:hover {
+  box-shadow: 0 6px 16px rgba(239, 68, 68, 0.34);
 }
 
 /* Toast Notification */

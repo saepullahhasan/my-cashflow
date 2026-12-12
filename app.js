@@ -2617,6 +2617,8 @@
     if (shell) shell.style.overflow = '';
   }
 
+  const INVESTMENT_NAME_PRESETS = ['Bonds', 'BTC', 'Gold', 'RDPU', 'Saham ID', 'US ETF', 'US Stock'];
+
   function openItemEditor(monthId, section, itemId = null) {
     const month = state.months.find((m) => m.id === monthId);
     if (!month) return;
@@ -2629,6 +2631,21 @@
 
     const initialType = existing ? (existing.type || 'expense') : 'expense';
     const initialAmount = existing ? String(existing.amount) : '';
+    const initialName = existing ? (existing.name || '') : '';
+
+    const getNamePlaceholder = (type) => {
+      if (!isAlloc) return 'Contoh: Gaji Bulanan, Bonus, Side';
+      if (type === 'emergency') return 'Contoh: Dana Darurat, USD Cash';
+      if (type === 'investment') return 'Ketik nama pos investasi kustom...';
+      return 'Contoh: Biaya Hidup, Tempat Tinggal, Lifestyle & Hobi';
+    };
+
+    const getSubmitBtnClass = (type) => {
+      if (!isAlloc) return 'btn-primary';
+      if (type === 'investment') return 'btn-primary is-cat-investment';
+      if (type === 'emergency') return 'btn-primary is-cat-emergency';
+      return 'btn-primary is-cat-expense';
+    };
 
     openModal(`
       <div class="sheet-handle"></div>
@@ -2637,11 +2654,31 @@
         <button class="icon-btn" data-action="close-modal" aria-label="Tutup">&times;</button>
       </div>
       <form id="item-editor-form" class="form-stack">
+        ${isAlloc ? `
+          <div class="field">
+            <label>Kategori Alokasi</label>
+            <div class="segmented" id="f-type-group">
+              <button type="button" class="seg-btn ${initialType === 'expense' ? 'active' : ''}" data-type-val="expense">Pengeluaran</button>
+              <button type="button" class="seg-btn ${initialType === 'emergency' ? 'active' : ''}" data-type-val="emergency">Dana Darurat</button>
+              <button type="button" class="seg-btn ${initialType === 'investment' ? 'active' : ''}" data-type-val="investment">Investasi</button>
+            </div>
+            <input type="hidden" id="f-type" value="${escapeHtml(initialType)}" />
+          </div>
+        ` : ''}
+
         <div class="field">
           <label for="f-name">Nama Pos</label>
-          <input id="f-name" class="input-control" type="text" required
-            placeholder="${isAlloc ? 'Contoh: Saham ID, US ETF, BTC, Biaya Hidup' : 'Contoh: Gaji Bulanan, Bonus, Side'}"
-            value="${escapeHtml(existing ? existing.name : '')}" />
+          ${isAlloc ? `
+            <div class="preset-chips" id="f-invest-presets" ${initialType === 'investment' ? '' : 'hidden'}>
+              ${INVESTMENT_NAME_PRESETS.map((preset) => `
+                <button type="button" class="preset-chip" data-preset-val="${escapeHtml(preset)}">${escapeHtml(preset)}</button>
+              `).join('')}
+              <button type="button" class="preset-chip" data-preset-val="__other__">Lainnya</button>
+            </div>
+          ` : ''}
+          <input id="f-name" class="input-control${isAlloc ? ' preset-custom-input' : ''}" type="text"
+            placeholder="${escapeHtml(getNamePlaceholder(initialType))}"
+            value="${escapeHtml(initialName)}" />
         </div>
 
         <div class="field">
@@ -2663,18 +2700,6 @@
           </div>
         </div>
 
-        ${isAlloc ? `
-          <div class="field">
-            <label>Kategori Alokasi</label>
-            <div class="segmented" id="f-type-group">
-              <button type="button" class="seg-btn ${initialType === 'expense' ? 'active' : ''}" data-type-val="expense">Pengeluaran</button>
-              <button type="button" class="seg-btn ${initialType === 'emergency' ? 'active' : ''}" data-type-val="emergency">Dana Darurat</button>
-              <button type="button" class="seg-btn ${initialType === 'investment' ? 'active' : ''}" data-type-val="investment">Investasi</button>
-            </div>
-            <input type="hidden" id="f-type" value="${escapeHtml(initialType)}" />
-          </div>
-        ` : ''}
-
         <div class="field">
           <label for="f-note">Catatan (opsional)</label>
           <input id="f-note" class="input-control" type="text"
@@ -2684,13 +2709,81 @@
 
         <div class="sheet-footer">
           ${existing ? `<button type="button" class="btn-danger-soft" id="btn-delete-item">Hapus</button>` : ''}
-          <button type="submit" class="btn-primary">Simpan Perubahan</button>
+          <button type="submit" id="btn-submit-item" class="${getSubmitBtnClass(initialType)}">Simpan Perubahan</button>
         </div>
       </form>
     `);
 
+    const nameInput = document.getElementById('f-name');
     const amountInput = document.getElementById('f-amount');
     const previewEl = document.getElementById('f-amount-preview');
+    const submitBtn = document.getElementById('btn-submit-item');
+    const presetsWrap = document.getElementById('f-invest-presets');
+    const typeInput = document.getElementById('f-type');
+
+    let selectedPreset = null; // preset string, '__other__', or null
+
+    const syncPresetChipsUi = () => {
+      if (!presetsWrap) return;
+      presetsWrap.querySelectorAll('[data-preset-val]').forEach((chip) => {
+        chip.classList.toggle('active', chip.dataset.presetVal === selectedPreset);
+      });
+    };
+
+    const syncAllocCategoryUi = (type, { isInitial = false } = {}) => {
+      if (!isAlloc) return;
+      if (submitBtn) submitBtn.className = getSubmitBtnClass(type);
+      nameInput.placeholder = getNamePlaceholder(type);
+
+      if (type === 'investment') {
+        if (presetsWrap) presetsWrap.hidden = false;
+        nameInput.classList.add('preset-custom-input');
+        const trimmed = nameInput.value.trim();
+        const matched = INVESTMENT_NAME_PRESETS.find((p) => p.toLowerCase() === trimmed.toLowerCase());
+        if (matched) {
+          selectedPreset = matched;
+          nameInput.value = matched;
+          nameInput.hidden = true;
+        } else if (trimmed && (isInitial || selectedPreset === '__other__')) {
+          selectedPreset = '__other__';
+          nameInput.hidden = false;
+        } else {
+          selectedPreset = null;
+          nameInput.hidden = true;
+        }
+        syncPresetChipsUi();
+      } else {
+        if (presetsWrap) presetsWrap.hidden = true;
+        nameInput.classList.remove('preset-custom-input');
+        nameInput.hidden = false;
+      }
+    };
+
+    if (isAlloc) {
+      syncAllocCategoryUi(initialType, { isInitial: true });
+    }
+
+    if (presetsWrap) {
+      presetsWrap.querySelectorAll('[data-preset-val]').forEach((chip) => {
+        chip.addEventListener('click', () => {
+          const val = chip.dataset.presetVal;
+          selectedPreset = val;
+          syncPresetChipsUi();
+          if (val === '__other__') {
+            const curTrim = nameInput.value.trim();
+            if (INVESTMENT_NAME_PRESETS.some((p) => p.toLowerCase() === curTrim.toLowerCase())) {
+              nameInput.value = '';
+            }
+            nameInput.hidden = false;
+            nameInput.focus();
+          } else {
+            nameInput.value = val;
+            nameInput.hidden = true;
+          }
+        });
+      });
+    }
+
     const updatePreview = () => {
       const val = parseAmountExpression(amountInput.value);
       if (isNaN(val)) {
@@ -2721,9 +2814,11 @@
 
     document.querySelectorAll('[data-type-val]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        const nextType = btn.dataset.typeVal;
         document.querySelectorAll('[data-type-val]').forEach((b) => b.classList.remove('active'));
         btn.classList.add('active');
-        document.getElementById('f-type').value = btn.dataset.typeVal;
+        if (typeInput) typeInput.value = nextType;
+        syncAllocCategoryUi(nextType);
       });
     });
 
@@ -2740,10 +2835,19 @@
 
     document.getElementById('item-editor-form').addEventListener('submit', (e) => {
       e.preventDefault();
-      const name = document.getElementById('f-name').value.trim();
+      const currentType = isAlloc && typeInput ? typeInput.value : null;
+      const name = (isAlloc && currentType === 'investment' && selectedPreset && selectedPreset !== '__other__')
+        ? selectedPreset
+        : nameInput.value.trim();
       const amount = parseAmountExpression(amountInput.value);
       const note = document.getElementById('f-note').value.trim();
-      if (!name) return;
+      if (!name) {
+        showToast(isAlloc && currentType === 'investment'
+          ? 'Pilih atau isi nama pos investasi terlebih dahulu'
+          : 'Nama pos wajib diisi');
+        if (!nameInput.hidden) nameInput.focus();
+        return;
+      }
       if (isNaN(amount)) {
         showToast('Periksa kembali format nominal');
         return;
@@ -2753,11 +2857,11 @@
         existing.name = name;
         existing.amount = amount;
         existing.note = note;
-        if (isAlloc) existing.type = document.getElementById('f-type').value;
+        if (isAlloc) existing.type = currentType;
         showToast('Pos diperbarui');
       } else {
         const newItem = { id: uid(), name, amount, note };
-        if (isAlloc) newItem.type = document.getElementById('f-type').value;
+        if (isAlloc) newItem.type = currentType;
         month[section].push(newItem);
         showToast('Pos baru ditambahkan');
       }
@@ -2766,7 +2870,9 @@
       renderAll();
     });
 
-    setTimeout(() => document.getElementById('f-name').focus(), 60);
+    if (!nameInput.hidden) {
+      setTimeout(() => nameInput.focus(), 60);
+    }
   }
 
   const WHEEL_ITEM_H = 42;
