@@ -53,9 +53,19 @@
     ];
   }
 
+  const INITIAL_ASSETS_TAB_ID = '__initial_assets__';
+
+  function createDefaultInitialAssets() {
+    return {
+      assets: [],
+      cash: 0
+    };
+  }
+
   // Application State
   const state = {
     months: [],
+    initialAssets: createDefaultInitialAssets(),
     activeTab: 'overview',      // 'overview' | 'cashflow' | 'analytics' | 'data'
     hideBalance: false,
     selectedMonthId: null,
@@ -323,6 +333,23 @@
     return changed;
   }
 
+  function normalizeInitialAssets(raw) {
+    const assets = Array.isArray(raw && raw.assets)
+      ? raw.assets.filter(Boolean).map((it) => ({
+          id: it.id || uid(),
+          name: normalizeLegacyLabel(it.name || ''),
+          amount: Number(it.amount) || 0,
+          type: it.type === 'emergency' ? 'emergency' : 'investment',
+          note: typeof it.note === 'string' ? it.note : ''
+        }))
+      : [];
+    const cashVal = Number(raw && raw.cash);
+    return {
+      assets,
+      cash: isFinite(cashVal) ? cashVal : 0
+    };
+  }
+
   function loadState() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -330,6 +357,7 @@
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed.months) && parsed.months.length > 0) {
           state.months = parsed.months;
+          state.initialAssets = normalizeInitialAssets(parsed.initialAssets);
           const labelsChanged = cleanLegacySeedNotes(state.months);
           const btcAdded = ensureDefaultBtcAllocation(state.months);
           if (labelsChanged || btcAdded) {
@@ -344,6 +372,7 @@
       console.warn('Gagal memuat localStorage:', err);
     }
     state.months = createSeedData();
+    state.initialAssets = createDefaultInitialAssets();
     state.selectedMonthId = state.months[state.months.length - 1].id;
     try {
       localStorage.setItem(BTC_MIGRATION_KEY, '1');
@@ -357,6 +386,7 @@
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify({
         months: state.months,
+        initialAssets: state.initialAssets,
         selectedMonthId: state.selectedMonthId
       }));
     } catch (err) {
@@ -570,7 +600,33 @@
   function computePortfolioSummary() {
     const byInstrument = new Map();
     const monthlySeries = [];
-    let cumulative = 0;
+
+    const initAssetsList = Array.isArray(state.initialAssets && state.initialAssets.assets)
+      ? state.initialAssets.assets
+      : [];
+    const initialCash = Number(state.initialAssets && state.initialAssets.cash) || 0;
+    let initialInvestedTotal = 0;
+
+    initAssetsList.forEach((item) => {
+      if (!item) return;
+      const amt = Number(item.amount) || 0;
+      if (!isInvestmentType(item.type) && !isUsdCashName(item.name)) return;
+      initialInvestedTotal += amt;
+      const key = normalizeLegacyLabel(item.name);
+      const prev = byInstrument.get(key) || {
+        name: key,
+        type: item.type,
+        amount: 0,
+        color: getCategoryColor({ ...item, name: key }),
+        isUsdCash: isUsdCashName(key)
+      };
+      prev.amount += amt;
+      byInstrument.set(key, prev);
+    });
+
+    const initialTotalWealth = initialInvestedTotal + initialCash;
+    let cumulative = initialTotalWealth;
+    let monthlyAccumulated = 0;
     let totalInvestedAll = 0;
     let totalNetCashAll = 0;
     let totalIncomeAll = 0;
@@ -581,6 +637,7 @@
       const monthlySaved = met.totalInvested + met.netCash;
       totalInvestedAll += met.totalInvested;
       totalNetCashAll += met.netCash;
+      monthlyAccumulated += monthlySaved;
       cumulative += monthlySaved;
       totalIncomeAll += met.totalIncome;
       totalExpenseAll += met.totalExpenses;
@@ -620,14 +677,15 @@
     const instruments = Array.from(byInstrument.values())
       .filter((inst) => inst.amount > 0);
 
-    if (state.months.length > 0) {
+    const totalCashWithInitial = totalNetCashAll + initialCash;
+    if (state.months.length > 0 || initialCash !== 0) {
       instruments.push({
         name: 'Sisa Kas',
         type: 'cash',
-        amount: totalNetCashAll,
-        color: totalNetCashAll < 0 ? '#EF4444' : '#10B981',
+        amount: totalCashWithInitial,
+        color: totalCashWithInitial < 0 ? '#EF4444' : '#10B981',
         isCash: true,
-        isDeficit: totalNetCashAll < 0
+        isDeficit: totalCashWithInitial < 0
       });
     }
 
@@ -644,11 +702,16 @@
     });
 
     const avgInvestRate = totalIncomeAll > 0 ? totalInvestedAll / totalIncomeAll : 0;
-    const avgSaveRate = totalIncomeAll > 0 ? cumulative / totalIncomeAll : 0;
+    const avgSaveRate = totalIncomeAll > 0 ? monthlyAccumulated / totalIncomeAll : 0;
     return {
       totalPortfolio: cumulative,
+      initialTotalWealth,
+      initialInvestedTotal,
+      initialCash,
+      monthlyAccumulated,
       totalInvestedAll,
       totalNetCashAll,
+      totalCashWithInitial,
       instruments,
       monthlySeries,
       totalIncomeAll,
@@ -968,8 +1031,8 @@
       const last = series[series.length - 1];
       if (last && last.deposit > 0) {
         monthly = Math.round(last.deposit);
-      } else if (summary.totalPortfolio / series.length > 0) {
-        monthly = Math.round(summary.totalPortfolio / series.length);
+      } else if (summary.monthlyAccumulated / series.length > 0) {
+        monthly = Math.round(summary.monthlyAccumulated / series.length);
       } else if (summary.totalInvestedAll / series.length > 0) {
         monthly = Math.round(summary.totalInvestedAll / series.length);
       }
@@ -1227,6 +1290,88 @@
     return `
       <div class="donut-stage">
         <svg class="donut-svg" viewBox="0 0 ${size} ${size}" role="img" aria-label="Porsi Alokasi Dana ${escapeHtml(month.label)}">
+          <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#EEF2F7" stroke-width="${strokeW}"/>
+          ${slicesHtml}
+        </svg>
+        <div class="donut-center">
+          <div class="donut-center-label">${escapeHtml(centerLabel)}</div>
+          <div class="donut-center-val ${centerValSizeClass} tabular">${escapeHtml(centerVal)}</div>
+          ${centerSub ? `<div class="donut-center-sub tabular">${escapeHtml(centerSub)}</div>` : ''}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderInitialAssetsDonutSVG(initialAssets) {
+    const assets = Array.isArray(initialAssets && initialAssets.assets) ? initialAssets.assets : [];
+    const cash = Number(initialAssets && initialAssets.cash) || 0;
+    const totalAssets = assets.reduce((s, it) => s + (Number(it.amount) || 0), 0);
+    const totalWealth = totalAssets + cash;
+
+    const activeItems = assets
+      .map((item, idx) => ({ ...item, amount: Number(item.amount) || 0, color: getCategoryColor(item, idx) }))
+      .filter((item) => item.amount > 0);
+    if (cash > 0) {
+      activeItems.push({
+        id: '__initial_cash__',
+        name: 'Cash',
+        amount: cash,
+        color: '#10B981'
+      });
+    }
+
+    const donutTotal = activeItems.reduce((s, it) => s + it.amount, 0);
+    const selId = state.selectedSlices[INITIAL_ASSETS_TAB_ID] || null;
+    const selectedItem = activeItems.find((i) => i.id === selId) || null;
+
+    const size = 180;
+    const cx = size / 2;
+    const cy = size / 2;
+    const r = 68;
+    const strokeW = 22;
+    const circumference = 2 * Math.PI * r;
+
+    let slicesHtml = '';
+    if (donutTotal <= 0 || activeItems.length === 0) {
+      slicesHtml = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#E2E8F0" stroke-width="${strokeW}"/>`;
+    } else {
+      let accRatio = 0;
+      const gapPx = activeItems.length > 1 ? 3 : 0;
+      slicesHtml = activeItems.map((item) => {
+        const ratio = item.amount / donutTotal;
+        const segLen = Math.max(2, ratio * circumference - gapPx);
+        const offset = -accRatio * circumference;
+        accRatio += ratio;
+        const isSel = selId === item.id;
+        const dimmed = selId && !isSel;
+        return `
+          <circle
+            class="donut-slice"
+            data-month-id="${INITIAL_ASSETS_TAB_ID}"
+            data-slice-id="${escapeHtml(item.id)}"
+            cx="${cx}" cy="${cy}" r="${r}"
+            fill="none"
+            stroke="${item.color}"
+            stroke-width="${isSel ? strokeW + 4 : strokeW}"
+            stroke-dasharray="${segLen.toFixed(2)} ${(circumference - segLen).toFixed(2)}"
+            stroke-dashoffset="${offset.toFixed(2)}"
+            opacity="${dimmed ? '0.35' : '1'}"
+            transform="rotate(-90 ${cx} ${cy})"
+          />
+        `;
+      }).join('');
+    }
+
+    const centerLabel = selectedItem ? selectedItem.name : 'TOTAL ASET AWAL';
+    const centerVal = selectedItem ? formatRp(selectedItem.amount) : formatRp(totalWealth);
+    const centerSub = selectedItem
+      ? formatPct(donutTotal > 0 ? selectedItem.amount / donutTotal : 0)
+      : '';
+    const centerValSizeClass = centerVal.length >= 14 ? 'is-long' : (centerVal.length >= 12 ? 'is-mid' : '');
+
+    return `
+      <div class="donut-stage">
+        <svg class="donut-svg" viewBox="0 0 ${size} ${size}" role="img" aria-label="Komposisi Aset Awal">
           <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#EEF2F7" stroke-width="${strokeW}"/>
           ${slicesHtml}
         </svg>
@@ -2241,35 +2386,157 @@
     `;
   }
 
+  function renderInitialAssetsCard() {
+    const init = state.initialAssets || createDefaultInitialAssets();
+    const assets = Array.isArray(init.assets) ? init.assets : [];
+    const cash = Number(init.cash) || 0;
+    const selSlice = state.selectedSlices[INITIAL_ASSETS_TAB_ID] || null;
+
+    const positiveAssetsTotal = assets.reduce((s, it) => s + Math.max(0, Number(it.amount) || 0), 0);
+    const totalForPct = positiveAssetsTotal + Math.max(0, cash);
+    const activeCount = assets.filter((it) => (Number(it.amount) || 0) > 0).length + (cash > 0 ? 1 : 0);
+    const cashPct = totalForPct > 0 && cash > 0 ? cash / totalForPct : 0;
+
+    return `
+      <div class="month-column-wrap">
+        <article class="month-card initial-assets-card" data-month-card="${INITIAL_ASSETS_TAB_ID}">
+          <div class="month-card-head">
+            <div>
+              <p class="mc-eyebrow">TITIK AWAL KEKAYAAN</p>
+              <h2 class="mc-title">Aset Awal</h2>
+            </div>
+          </div>
+
+          <!-- Donut Komposisi Aset Awal -->
+          <div class="donut-panel">
+            <div class="donut-panel-head">
+              <span class="donut-panel-title">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#2563EB" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg>
+                KOMPOSISI ASET AWAL
+              </span>
+              <span class="donut-panel-count">${activeCount} pos aktif</span>
+            </div>
+            ${renderInitialAssetsDonutSVG(init)}
+          </div>
+
+          <!-- Bagian 1: ASET SAAT INI -->
+          <div class="ledger-block">
+            <div class="ledger-head">
+              <span class="ledger-title">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#2563EB" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/></svg>
+                ASET SAAT INI
+              </span>
+              <div class="ledger-head-right">
+                <span class="ledger-col-hint">JUMLAH &amp; PORSI</span>
+                <button class="btn-add-pill is-blue" data-action="add-initial-asset">+ Tambah</button>
+              </div>
+            </div>
+            <div class="ledger-rows">
+              ${assets.length ? assets.map((item, idx) => {
+                const amt = Number(item.amount) || 0;
+                const color = getCategoryColor(item, idx);
+                const pct = totalForPct > 0 ? amt / totalForPct : 0;
+                const isSelected = selSlice === item.id;
+                return `
+                  <div class="ledger-row ${amt === 0 ? 'is-zero' : ''} ${isSelected ? 'active-slice' : ''}"
+                    data-action="edit-initial-asset" data-item-id="${escapeHtml(item.id)}">
+                    <div class="row-left">
+                      <span class="row-dot" style="background:${color}"></span>
+                      <div class="row-info">
+                        <span class="row-name">${escapeHtml(item.name)}</span>
+                        ${item.note ? `<span class="row-note">${escapeHtml(item.note)}</span>` : ''}
+                      </div>
+                    </div>
+                    <div class="row-right tabular">
+                      <span class="row-amount">${escapeHtml(formatRp(amt))}</span>
+                      <span class="row-pct">${escapeHtml(formatPct(pct))}</span>
+                    </div>
+                  </div>
+                `;
+              }).join('') : `
+                <div class="initial-empty-row">
+                  Belum ada aset awal. Ketuk <strong>+ Tambah</strong> untuk mencatat investasi atau dana darurat awal.
+                </div>
+              `}
+            </div>
+          </div>
+
+          <!-- Bagian 2: CASH -->
+          <div class="ledger-block">
+            <div class="ledger-head">
+              <span class="ledger-title">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#10B981" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2"/></svg>
+                CASH
+              </span>
+              <div class="ledger-head-right">
+                <span class="ledger-col-hint tabular">${cash > 0 ? escapeHtml(formatPct(cashPct)) : 'TUNAI &amp; REKENING'}</span>
+              </div>
+            </div>
+            <div class="initial-cash-box ${selSlice === '__initial_cash__' ? 'active-slice' : ''}">
+              <div class="initial-cash-meta">
+                <div class="row-left">
+                  <span class="row-dot" style="background:#10B981"></span>
+                  <div class="row-info">
+                    <span class="row-name">Saldo Kas / Rekening Awal</span>
+                    <span class="row-note">Otomatis diakumulasi ke Sisa Kas &amp; Total Dana</span>
+                  </div>
+                </div>
+              </div>
+              <form class="initial-cash-form" data-form="initial-cash">
+                <div class="sim-money-field initial-cash-field">
+                  <span class="sim-money-prefix">Rp</span>
+                  <input
+                    type="text"
+                    inputmode="numeric"
+                    class="sim-money-input tabular initial-cash-input"
+                    name="initialCash"
+                    placeholder="0"
+                    value="${escapeHtml(cash ? Math.round(cash).toLocaleString('id-ID') : '')}"
+                    aria-label="Nominal Cash Awal (Rupiah)"
+                  />
+                </div>
+                <button type="submit" class="btn-primary initial-cash-save-btn">Simpan</button>
+              </form>
+            </div>
+          </div>
+        </article>
+      </div>
+    `;
+  }
+
   function renderCashflow(opts = {}) {
     const root = document.getElementById('view-cashflow');
-    if (!state.months.length) {
-      root.innerHTML = `
-        <div class="card empty-state">
-          <h3>Belum Ada Bulan Tercatat</h3>
-          <p>Tambahkan bulan pertama untuk mulai mencatat arus kas dan alokasi dana.</p>
-          <button class="btn-primary" data-action="open-add-month" style="margin-top:10px">+ Tambah Bulan Baru</button>
-        </div>
-      `;
-      return;
-    }
 
-    if (!state.months.some((m) => m.id === state.selectedMonthId)) {
+    const isInitialSelected = state.selectedMonthId === INITIAL_ASSETS_TAB_ID;
+    if (!isInitialSelected && !state.months.some((m) => m.id === state.selectedMonthId)) {
       const curMonth = findCurrentCalendarMonth();
-      state.selectedMonthId = (curMonth && curMonth.id) || state.months[state.months.length - 1].id;
+      state.selectedMonthId = (curMonth && curMonth.id)
+        || (state.months.length ? state.months[state.months.length - 1].id : INITIAL_ASSETS_TAB_ID);
     }
 
     const isDesktopGrid = state.cashflowViewMode === 'grid' && window.innerWidth >= 900;
-    const monthsToRender = isDesktopGrid
-      ? state.months
-      : [state.months.find((m) => m.id === state.selectedMonthId)];
+    const totalCols = state.months.length + 1;
 
     const prevGrid = root.querySelector('.cashflow-grid.multi-col');
     const prevScroll = prevGrid ? prevGrid.scrollLeft : null;
 
+    let cardsHtml = '';
+    if (isDesktopGrid) {
+      cardsHtml = renderInitialAssetsCard() + state.months.map((m) => renderMonthCard(m)).join('');
+    } else if (state.selectedMonthId === INITIAL_ASSETS_TAB_ID) {
+      cardsHtml = renderInitialAssetsCard();
+    } else {
+      const selMonth = state.months.find((m) => m.id === state.selectedMonthId);
+      cardsHtml = selMonth ? renderMonthCard(selMonth) : renderInitialAssetsCard();
+    }
+
     root.innerHTML = `
       <div class="month-toolbar">
         <div class="month-pills" role="tablist" aria-label="Pilih Bulan">
+          <button class="month-pill month-pill-initial ${!isDesktopGrid && state.selectedMonthId === INITIAL_ASSETS_TAB_ID ? 'active' : ''}"
+            data-action="select-month" data-month-id="${INITIAL_ASSETS_TAB_ID}">
+            Aset Awal
+          </button>
           ${state.months.map((m) => `
             <button class="month-pill ${!isDesktopGrid && m.id === state.selectedMonthId ? 'active' : ''}"
               data-action="select-month" data-month-id="${escapeHtml(m.id)}">
@@ -2277,7 +2544,7 @@
             </button>
           `).join('')}
         </div>
-        ${isDesktopGrid && state.months.length > 3 ? `
+        ${isDesktopGrid && totalCols > 3 ? `
           <div class="cf-scroll-nav">
             <button class="cf-scroll-btn" data-action="cf-scroll" data-dir="-1" aria-label="Geser ke kiri">&#8249;</button>
             <button class="cf-scroll-btn" data-action="cf-scroll" data-dir="1" aria-label="Geser ke kanan">&#8250;</button>
@@ -2294,7 +2561,7 @@
       </div>
 
       <div class="cashflow-grid ${isDesktopGrid ? 'multi-col' : ''}">
-        ${monthsToRender.map((m) => renderMonthCard(m)).join('')}
+        ${cardsHtml}
       </div>
     `;
 
@@ -2658,16 +2925,25 @@
   }
 
   function openItemEditor(monthId, section, itemId = null) {
-    const month = state.months.find((m) => m.id === monthId);
-    if (!month) return;
-    const isAlloc = section === 'allocations';
-    const existing = itemId ? month[section].find((i) => i.id === itemId) : null;
+    const isInitialAsset = monthId === INITIAL_ASSETS_TAB_ID;
+    const month = isInitialAsset ? null : state.months.find((m) => m.id === monthId);
+    if (!isInitialAsset && !month) return;
+    if (isInitialAsset && !state.initialAssets) {
+      state.initialAssets = createDefaultInitialAssets();
+    }
+    const targetList = isInitialAsset ? state.initialAssets.assets : month[section];
+    const isAlloc = isInitialAsset || section === 'allocations';
+    const existing = itemId ? targetList.find((i) => i.id === itemId) : null;
 
-    const title = existing
-      ? `Edit Pos ${isAlloc ? 'Alokasi Dana' : 'Income'}`
-      : `Tambah Pos ${isAlloc ? 'Alokasi Dana' : 'Income'}`;
+    const title = isInitialAsset
+      ? (existing ? 'Edit Pos Aset Awal' : 'Tambah Pos Aset Awal')
+      : (existing
+          ? `Edit Pos ${isAlloc ? 'Alokasi Dana' : 'Income'}`
+          : `Tambah Pos ${isAlloc ? 'Alokasi Dana' : 'Income'}`);
 
-    const initialType = existing ? (existing.type || 'expense') : 'expense';
+    const initialType = isInitialAsset
+      ? (existing && existing.type === 'emergency' ? 'emergency' : 'investment')
+      : (existing ? (existing.type || 'expense') : 'expense');
     const initialAmount = existing ? String(existing.amount) : '';
     const initialName = existing ? (existing.name || '') : '';
 
@@ -2694,11 +2970,16 @@
       <form id="item-editor-form" class="form-stack">
         ${isAlloc ? `
           <div class="field">
-            <label>Kategori Alokasi</label>
+            <label>${isInitialAsset ? 'Kategori Aset' : 'Kategori Alokasi'}</label>
             <div class="segmented" id="f-type-group">
-              <button type="button" class="seg-btn ${initialType === 'expense' ? 'active' : ''}" data-type-val="expense">Pengeluaran</button>
-              <button type="button" class="seg-btn ${initialType === 'emergency' ? 'active' : ''}" data-type-val="emergency">Dana Darurat</button>
-              <button type="button" class="seg-btn ${initialType === 'investment' ? 'active' : ''}" data-type-val="investment">Investasi</button>
+              ${isInitialAsset ? `
+                <button type="button" class="seg-btn ${initialType === 'investment' ? 'active' : ''}" data-type-val="investment">Investasi</button>
+                <button type="button" class="seg-btn ${initialType === 'emergency' ? 'active' : ''}" data-type-val="emergency">Dana Darurat</button>
+              ` : `
+                <button type="button" class="seg-btn ${initialType === 'expense' ? 'active' : ''}" data-type-val="expense">Pengeluaran</button>
+                <button type="button" class="seg-btn ${initialType === 'emergency' ? 'active' : ''}" data-type-val="emergency">Dana Darurat</button>
+                <button type="button" class="seg-btn ${initialType === 'investment' ? 'active' : ''}" data-type-val="investment">Investasi</button>
+              `}
             </div>
             <input type="hidden" id="f-type" value="${escapeHtml(initialType)}" />
           </div>
@@ -2879,27 +3160,34 @@
     const delBtn = document.getElementById('btn-delete-item');
     if (delBtn) {
       delBtn.addEventListener('click', () => {
-        month[section] = month[section].filter((i) => i.id !== itemId);
+        if (isInitialAsset) {
+          state.initialAssets.assets = state.initialAssets.assets.filter((i) => i.id !== itemId);
+        } else {
+          month[section] = month[section].filter((i) => i.id !== itemId);
+        }
         saveState();
         closeModal();
         renderAll();
-        showToast('Pos berhasil dihapus');
+        showToast(isInitialAsset ? 'Aset awal berhasil dihapus' : 'Pos berhasil dihapus');
       });
     }
 
     document.getElementById('item-editor-form').addEventListener('submit', (e) => {
       e.preventDefault();
       const currentType = isAlloc && typeInput ? typeInput.value : null;
-      const hasPresets = Boolean(isAlloc && currentType && ALLOC_NAME_PRESETS[currentType]);
+      const safeType = isInitialAsset
+        ? (currentType === 'emergency' ? 'emergency' : 'investment')
+        : currentType;
+      const hasPresets = Boolean(isAlloc && safeType && ALLOC_NAME_PRESETS[safeType]);
       const name = (hasPresets && selectedPreset && selectedPreset !== '__other__')
         ? selectedPreset
         : nameInput.value.trim();
       const amount = parseAmountExpression(amountInput.value);
       const note = document.getElementById('f-note').value.trim();
       if (!name) {
-        const emptyMsg = currentType === 'investment'
+        const emptyMsg = safeType === 'investment'
           ? 'Pilih atau isi nama pos investasi terlebih dahulu'
-          : (currentType === 'emergency'
+          : (safeType === 'emergency'
             ? 'Pilih atau isi nama pos dana darurat terlebih dahulu'
             : 'Nama pos wajib diisi');
         showToast(emptyMsg);
@@ -2915,13 +3203,13 @@
         existing.name = name;
         existing.amount = amount;
         existing.note = note;
-        if (isAlloc) existing.type = currentType;
-        showToast('Pos diperbarui');
+        if (isAlloc) existing.type = safeType;
+        showToast(isInitialAsset ? 'Aset awal diperbarui' : 'Pos diperbarui');
       } else {
         const newItem = { id: uid(), name, amount, note };
-        if (isAlloc) newItem.type = currentType;
-        month[section].push(newItem);
-        showToast('Pos baru ditambahkan');
+        if (isAlloc) newItem.type = safeType;
+        targetList.push(newItem);
+        showToast(isInitialAsset ? 'Aset awal ditambahkan' : 'Pos baru ditambahkan');
       }
       saveState();
       closeModal();
@@ -3538,6 +3826,7 @@
     const payload = {
       app: 'My Cashflow PWA',
       exportedAt: new Date().toISOString(),
+      initialAssets: state.initialAssets,
       months: state.months
     };
     downloadFile('my-cashflow-backup.json', JSON.stringify(payload, null, 2), 'application/json');
@@ -3546,6 +3835,14 @@
 
   function exportCSV() {
     const rows = [['Bulan', 'Bagian', 'Pos / Tanggal', 'Kategori', 'Nominal', 'Catatan']];
+    const initAssets = Array.isArray(state.initialAssets && state.initialAssets.assets)
+      ? state.initialAssets.assets
+      : [];
+    const initCash = Number(state.initialAssets && state.initialAssets.cash) || 0;
+    initAssets.forEach((a) => rows.push(['Aset Awal', 'Aset Saat Ini', a.name, a.type, a.amount, a.note || '']));
+    if (initCash !== 0) {
+      rows.push(['Aset Awal', 'Cash', 'Cash Awal', 'cash', initCash, '']);
+    }
     state.months.forEach((m) => {
       m.income.forEach((i) => rows.push([m.label, 'Income', i.name, 'income', i.amount, i.note || '']));
       m.allocations.forEach((a) => rows.push([m.label, 'Alokasi Dana', a.name, a.type, a.amount, a.note || '']));
@@ -3569,6 +3866,7 @@
           throw new Error('Struktur JSON tidak sesuai');
         }
         state.months = parsed.months;
+        state.initialAssets = normalizeInitialAssets(parsed.initialAssets);
         cleanLegacySeedNotes(state.months);
         state.sim.customInitial = null;
         state.sim.customMonthly = null;
@@ -3687,6 +3985,10 @@
         openItemEditor(actionEl.dataset.monthId, actionEl.dataset.section, null);
       } else if (action === 'edit-item') {
         openItemEditor(actionEl.dataset.monthId, actionEl.dataset.section, actionEl.dataset.itemId);
+      } else if (action === 'add-initial-asset') {
+        openItemEditor(INITIAL_ASSETS_TAB_ID, 'assets', null);
+      } else if (action === 'edit-initial-asset') {
+        openItemEditor(INITIAL_ASSETS_TAB_ID, 'assets', actionEl.dataset.itemId);
       } else if (action === 'add-daily') {
         openDailyExpenseEditor(actionEl.dataset.monthId, null);
       } else if (action === 'edit-daily') {
@@ -3714,7 +4016,7 @@
         document.getElementById('confirm-del-month').addEventListener('click', () => {
           state.months = state.months.filter((x) => x.id !== mId);
           if (state.selectedMonthId === mId) {
-            state.selectedMonthId = state.months.length ? state.months[state.months.length - 1].id : null;
+            state.selectedMonthId = state.months.length ? state.months[state.months.length - 1].id : INITIAL_ASSETS_TAB_ID;
           }
           saveState();
           closeModal();
@@ -3745,6 +4047,7 @@
         `);
         document.getElementById('confirm-reset').addEventListener('click', () => {
           state.months = createSeedData();
+          state.initialAssets = createDefaultInitialAssets();
           state.selectedMonthId = state.months[state.months.length - 1].id;
           state.selectedChartIdx = state.months.length - 1;
           state.sim.customInitial = null;
@@ -3770,6 +4073,31 @@
           renderDataTab();
         });
       }
+    });
+
+    document.addEventListener('input', (e) => {
+      if (e.target && e.target.classList && e.target.classList.contains('initial-cash-input')) {
+        formatMoneyInputLive(e.target);
+      }
+    });
+
+    document.addEventListener('submit', (e) => {
+      const form = e.target && e.target.closest ? e.target.closest('[data-form="initial-cash"]') : null;
+      if (!form) return;
+      e.preventDefault();
+      const input = form.querySelector('.initial-cash-input');
+      const raw = input ? input.value.trim() : '';
+      const val = raw ? parseAmountExpression(raw) : 0;
+      if (isNaN(val) || val < 0) {
+        showToast('Periksa kembali nominal Cash awal');
+        if (input) input.focus();
+        return;
+      }
+      if (!state.initialAssets) state.initialAssets = createDefaultInitialAssets();
+      state.initialAssets.cash = Math.round(val);
+      saveState();
+      renderAll();
+      showToast('Nominal Cash awal disimpan');
     });
 
     document.addEventListener('keydown', (e) => {

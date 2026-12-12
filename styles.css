@@ -1938,6 +1938,56 @@ button, input, select {
   color: var(--blue-primary);
 }
 
+/* Initial Assets (Aset Awal) Tab */
+.initial-empty-row {
+  padding: 14px 8px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink-muted);
+  text-align: center;
+}
+
+.initial-cash-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 6px 4px;
+  border-radius: 10px;
+  transition: background 0.14s ease;
+}
+
+.initial-cash-box.active-slice {
+  background: var(--bg-blue-wash);
+  padding: 10px;
+}
+
+.initial-cash-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.initial-cash-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.initial-cash-field {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 11px;
+  border-radius: 10px;
+}
+
+.initial-cash-save-btn {
+  padding: 9px 15px;
+  font-size: 12.5px;
+  border-radius: 10px;
+  flex-shrink: 0;
+}
+
 .row-tag.emergency {
   background: #E0F2FE;
   color: #0284C7;
