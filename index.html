@@ -15,7 +15,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=40" />
+  <link rel="stylesheet" href="./styles.css?v=41" />
   <script>
     (function () {
       try {
@@ -131,6 +131,7 @@
     <!-- Main Views -->
     <main class="main-container">
       <section id="view-overview" class="view-section active" aria-label="Ringkasan Portofolio"></section>
+      <section id="view-asset-detail" class="view-section" aria-label="Detail Aset Investasi"></section>
       <section id="view-cashflow" class="view-section" aria-label="Arus Kas Bulanan"></section>
       <section id="view-analytics" class="view-section" aria-label="Analitik Bulanan"></section>
       <section id="view-data" class="view-section" aria-label="Pengaturan Data dan PWA"></section>
@@ -166,6 +167,8 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
-  <script src="./app.js?v=40"></script>
+  <script src="./asset-journal-store.js?v=41"></script>
+  <script src="./asset-detail-ui.js?v=41"></script>
+  <script src="./app.js?v=41"></script>
 </body>
 </html>

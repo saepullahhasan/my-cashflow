@@ -774,6 +774,10 @@
     if (isNewSession) {
       await pullStateFromCloud({ isInitialLogin: true });
       subscribeRealtime(user.id);
+      if (window.AssetJournalStore) {
+        window.AssetJournalStore.pullFromCloud();
+        window.AssetJournalStore.subscribeRealtime(user.id);
+      }
     }
   }
 
@@ -853,6 +857,12 @@
         selectedMonthId: state.selectedMonthId
       }));
     } catch (err) {}
+    if (window.AssetJournalStore) {
+      window.AssetJournalStore.clearLocalOnSignOut();
+    }
+    if (state.activeTab === 'asset-detail') {
+      state.activeTab = 'overview';
+    }
     isApplyingRemote = false;
 
     renderAll();
@@ -2454,21 +2464,24 @@
                 const ratio = summary.totalPortfolio > 0 ? inst.amount / summary.totalPortfolio : 0;
                 const isUsd = Boolean(inst.isUsdCash || isUsdCashName(inst.name));
                 const isInvAsset = isPortfolioInvestmentAsset(inst);
+                const isClickableAsset = isInvAsset || (window.AssetJournalStore && window.AssetJournalStore.isSupportedAssetName(inst.name));
                 const usdStr = isUsd ? formatUsd(inst.amount, state.fx.rate) : null;
                 const cardClass = inst.isCash
                   ? (inst.isDeficit ? 'instrument-card is-cash is-deficit' : 'instrument-card is-cash')
-                  : (isUsd ? 'instrument-card is-usd-card' : (isInvAsset ? 'instrument-card is-investment' : 'instrument-card'));
+                  : (isUsd
+                    ? (isClickableAsset ? 'instrument-card is-usd-card is-investment' : 'instrument-card is-usd-card')
+                    : (isClickableAsset ? 'instrument-card is-investment' : 'instrument-card'));
                 const rawPrimaryValStr = isUsd ? (usdStr || formatRp(inst.amount)) : formatRp(inst.amount);
                 const primaryValStr = maskOverviewMoney(rawPrimaryValStr);
                 const valLenClass = primaryValStr.length >= 15 ? 'is-xlong' : (primaryValStr.length >= 13 ? 'is-long' : '');
                 const usdSubValHtml = state.hideBalance
                   ? escapeHtml(MASKED_NOMINAL)
                   : (usdStr ? `&approx; ${escapeHtml(formatRp(inst.amount))}` : (state.fx.loading ? 'Memuat kurs USD...' : 'Menunggu kurs USD'));
-                const arrowIconHtml = isInvAsset
+                const arrowIconHtml = isClickableAsset
                   ? '<span class="instrument-arrow" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#10B981" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg></span>'
                   : '';
                 return `
-                  <div class="${cardClass}"${isInvAsset ? ` data-asset-name="${escapeHtml(inst.name)}"` : ''}>
+                  <div class="${cardClass}"${isClickableAsset ? ` role="button" tabindex="0" data-action="open-asset-detail" data-asset-name="${escapeHtml(inst.name)}"` : ''}>
                     <div class="instrument-top">
                       <span class="instrument-name">${escapeHtml(inst.name)}</span>
                       <div class="instrument-top-right">
@@ -3460,7 +3473,9 @@
 
   function renderAll(opts = {}) {
     try {
-      sessionStorage.setItem('my_cashflow_active_tab', state.activeTab);
+      if (state.activeTab !== 'asset-detail') {
+        sessionStorage.setItem('my_cashflow_active_tab', state.activeTab);
+      }
     } catch (err) {
       // ignore storage errors
     }
@@ -3472,14 +3487,16 @@
     }
 
     // Update active tab visibility & nav buttons
+    const navTab = state.activeTab === 'asset-detail' ? 'overview' : state.activeTab;
     document.querySelectorAll('.view-section').forEach((sec) => {
       sec.classList.toggle('active', sec.id === 'view-' + state.activeTab);
     });
     document.querySelectorAll('[data-tab]').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.tab === state.activeTab);
+      btn.classList.toggle('active', btn.dataset.tab === navTab);
     });
 
     if (state.activeTab === 'overview') renderOverview();
+    if (state.activeTab === 'asset-detail' && window.AssetDetailUI) window.AssetDetailUI.render();
     if (state.activeTab === 'cashflow') renderCashflow(opts);
     if (state.activeTab === 'analytics') renderAnalytics();
     if (state.activeTab === 'data') renderDataTab();
@@ -4702,12 +4719,23 @@
         renderOverview();
       } else if (action === 'google-login') {
         signInWithGoogle();
+      } else if (action === 'open-asset-detail') {
+        const assetName = actionEl.dataset.assetName;
+        if (assetName && window.AssetDetailUI) {
+          state.activeTab = 'asset-detail';
+          window.AssetDetailUI.open(assetName);
+          renderAll();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
       } else if (action === 'sync-cloud-now') {
         if (state.auth.user) {
           if (pendingCloudSync) {
             pushStateToCloud({ toast: 'Data berhasil disinkronkan ke cloud', showErrorToast: true });
           } else {
             pullStateFromCloud({ manual: true });
+          }
+          if (window.AssetJournalStore) {
+            window.AssetJournalStore.pullFromCloud();
           }
         }
       } else if (action === 'google-logout') {
@@ -4790,6 +4818,11 @@
         } else {
           pullStateFromCloud({ isInitialLogin: false, manual: false });
         }
+        if (window.AssetJournalStore) {
+          window.AssetJournalStore.flushPendingSync().then(() => {
+            window.AssetJournalStore.pullFromCloud();
+          });
+        }
       }
     });
 
@@ -4848,6 +4881,35 @@
     loadState();
     loadSimPrefs();
     loadFxCache();
+    if (window.AssetJournalStore) {
+      window.AssetJournalStore.init({
+        getSupabase: () => supabaseClient,
+        getUser: () => state.auth.user,
+        onChange: () => {
+          if (state.activeTab === 'asset-detail' && window.AssetDetailUI) {
+            window.AssetDetailUI.render();
+          }
+        },
+        onToast: showToast
+      });
+    }
+    if (window.AssetDetailUI) {
+      window.AssetDetailUI.init({
+        openModal,
+        closeModal,
+        showToast,
+        formatRp,
+        escapeHtml,
+        getUsdRate: () => state.fx.rate || 16000,
+        getHideBalance: () => state.hideBalance,
+        getAuthUser: () => state.auth.user,
+        onBackToHome: () => {
+          state.activeTab = 'overview';
+          renderAll();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+      });
+    }
     setupEvents();
     renderAll();
     fetchUsdToIdr(false);
