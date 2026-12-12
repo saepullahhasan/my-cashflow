@@ -1988,6 +1988,30 @@ button, input, select {
   flex-shrink: 0;
 }
 
+.initial-skip-wrap {
+  display: flex;
+  justify-content: center;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border-subtle);
+}
+
+.initial-skip-btn {
+  border: 0;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: var(--radius-full);
+  cursor: pointer;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.initial-skip-btn:hover {
+  color: var(--blue-primary);
+  background: var(--bg-blue-wash);
+}
+
 .row-tag.emergency {
   background: #E0F2FE;
   color: #0284C7;

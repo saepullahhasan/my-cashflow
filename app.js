@@ -58,7 +58,8 @@
   function createDefaultInitialAssets() {
     return {
       assets: [],
-      cash: 0
+      cash: 0,
+      skipped: false
     };
   }
 
@@ -346,8 +347,28 @@
     const cashVal = Number(raw && raw.cash);
     return {
       assets,
-      cash: isFinite(cashVal) ? cashVal : 0
+      cash: isFinite(cashVal) ? cashVal : 0,
+      skipped: Boolean(raw && raw.skipped)
     };
+  }
+
+  function isInitialAssetsEmpty() {
+    const init = state.initialAssets || createDefaultInitialAssets();
+    const assets = Array.isArray(init.assets) ? init.assets : [];
+    const cash = Number(init.cash) || 0;
+    return assets.length === 0 && cash <= 0;
+  }
+
+  function shouldAutoOpenInitialAssets() {
+    const init = state.initialAssets || createDefaultInitialAssets();
+    return !init.skipped && isInitialAssetsEmpty();
+  }
+
+  function getDefaultCashflowTargetId() {
+    if (shouldAutoOpenInitialAssets()) return INITIAL_ASSETS_TAB_ID;
+    const curMonth = findCurrentCalendarMonth();
+    return (curMonth && curMonth.id)
+      || (state.months.length ? state.months[state.months.length - 1].id : INITIAL_ASSETS_TAB_ID);
   }
 
   function loadState() {
@@ -363,8 +384,12 @@
           if (labelsChanged || btcAdded) {
             saveState();
           }
-          const curMonth = findCurrentCalendarMonth();
-          state.selectedMonthId = (curMonth && curMonth.id) || parsed.selectedMonthId || state.months[state.months.length - 1].id;
+          if (shouldAutoOpenInitialAssets()) {
+            state.selectedMonthId = INITIAL_ASSETS_TAB_ID;
+          } else {
+            const curMonth = findCurrentCalendarMonth();
+            state.selectedMonthId = (curMonth && curMonth.id) || parsed.selectedMonthId || state.months[state.months.length - 1].id;
+          }
           return;
         }
       }
@@ -373,7 +398,7 @@
     }
     state.months = createSeedData();
     state.initialAssets = createDefaultInitialAssets();
-    state.selectedMonthId = state.months[state.months.length - 1].id;
+    state.selectedMonthId = getDefaultCashflowTargetId();
     try {
       localStorage.setItem(BTC_MIGRATION_KEY, '1');
     } catch (err) {
@@ -2499,6 +2524,14 @@
               </form>
             </div>
           </div>
+
+          ${shouldAutoOpenInitialAssets() ? `
+            <div class="initial-skip-wrap">
+              <button type="button" class="initial-skip-btn" data-action="skip-initial-assets">
+                Lewati (Mulai dari Rp 0) &rarr;
+              </button>
+            </div>
+          ` : ''}
         </article>
       </div>
     `;
@@ -3871,8 +3904,7 @@
         state.sim.customInitial = null;
         state.sim.customMonthly = null;
         state.sim.selectedYear = null;
-        const curMonth = findCurrentCalendarMonth();
-        state.selectedMonthId = (curMonth && curMonth.id) || state.months[state.months.length - 1].id;
+        state.selectedMonthId = getDefaultCashflowTargetId();
         saveState();
         renderAll();
         showToast(`Berhasil import ${state.months.length} bulan`);
@@ -3906,11 +3938,9 @@
         state.activeTab = nextTab;
         let renderOpts = {};
         if (nextTab === 'cashflow') {
-          const curMonth = findCurrentCalendarMonth();
-          if (curMonth) {
-            state.selectedMonthId = curMonth.id;
-            renderOpts = { focusMonthId: curMonth.id };
-          }
+          const targetId = getDefaultCashflowTargetId();
+          state.selectedMonthId = targetId;
+          renderOpts = { focusMonthId: targetId };
         }
         renderAll(renderOpts);
         scrollAppToTop();
@@ -3956,11 +3986,22 @@
       } else if (action === 'open-add-month') {
         openAddMonthModal();
       } else if (action === 'go-cashflow') {
-        const curMonth = findCurrentCalendarMonth();
-        if (curMonth) state.selectedMonthId = curMonth.id;
+        const targetId = getDefaultCashflowTargetId();
+        state.selectedMonthId = targetId;
         state.activeTab = 'cashflow';
-        renderAll({ focusMonthId: curMonth ? curMonth.id : null });
+        renderAll({ focusMonthId: targetId });
         scrollAppToTop();
+      } else if (action === 'skip-initial-assets') {
+        if (!state.initialAssets) state.initialAssets = createDefaultInitialAssets();
+        state.initialAssets.skipped = true;
+        const curMonth = findCurrentCalendarMonth();
+        const nextId = (curMonth && curMonth.id)
+          || (state.months.length ? state.months[state.months.length - 1].id : INITIAL_ASSETS_TAB_ID);
+        state.selectedMonthId = nextId;
+        saveState();
+        renderCashflow({ focusMonthId: nextId });
+        scrollAppToTop();
+        showToast('Aset Awal dilewati (mulai dari Rp 0)');
       } else if (action === 'open-month') {
         state.selectedMonthId = actionEl.dataset.monthId;
         state.activeTab = 'cashflow';
@@ -4048,7 +4089,7 @@
         document.getElementById('confirm-reset').addEventListener('click', () => {
           state.months = createSeedData();
           state.initialAssets = createDefaultInitialAssets();
-          state.selectedMonthId = state.months[state.months.length - 1].id;
+          state.selectedMonthId = getDefaultCashflowTargetId();
           state.selectedChartIdx = state.months.length - 1;
           state.sim.customInitial = null;
           state.sim.customMonthly = null;
