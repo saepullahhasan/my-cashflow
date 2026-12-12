@@ -120,9 +120,9 @@
       unitLabel: 'Unit',
       lotMultiplier: 1,
       hasTicker: true,
-      tickerOptional: true,
-      tickerLabel: 'Seri Obligasi (opsional)',
-      tickerPlaceholder: 'cth: SBR013, FR0097, ORI025',
+      tickerOptional: false,
+      tickerLabel: 'Seri Obligasi / SBN',
+      tickerPlaceholder: 'cth: ORI026, SBR013, FR0100',
       defaultTicker: 'BONDS',
       dividendLabel: 'Kupon',
       accentColor: '#6366F1'
@@ -156,8 +156,34 @@
   const RDPU_SIP_STORAGE_KEY = 'my_cashflow_rdpu_sip_v1';
   const RDPU_SIP_TICKER = '__RDPU_SIP_CONFIG__';
   const RDPU_DEFAULT_CAGR = 4.7;
+  const BOND_PRICE_PCT_STORAGE_KEY = 'my_cashflow_bond_price_pct_v1';
   const SELL_TO_CASH_TAG = '[SISA_KAS]';
   const SELL_ALL_TAG = '[SELL_ALL]';
+
+  // 21 Seri Obligasi & SBN Populer di Indonesia (ORI, SR, SBR, ST, FR, PBS)
+  const BONDS_POPULAR_SERIES = [
+    { code: 'ORI026', name: 'Obligasi Negara Ritel Seri ORI026', category: 'SBN Tradable' },
+    { code: 'ORI025', name: 'Obligasi Negara Ritel Seri ORI025', category: 'SBN Tradable' },
+    { code: 'ORI024', name: 'Obligasi Negara Ritel Seri ORI024', category: 'SBN Tradable' },
+    { code: 'ORI023', name: 'Obligasi Negara Ritel Seri ORI023', category: 'SBN Tradable' },
+    { code: 'SR021', name: 'Sukuk Ritel Seri SR021', category: 'Syariah Tradable' },
+    { code: 'SR020', name: 'Sukuk Ritel Seri SR020', category: 'Syariah Tradable' },
+    { code: 'SR019', name: 'Sukuk Ritel Seri SR019', category: 'Syariah Tradable' },
+    { code: 'SBR013', name: 'Savings Bond Ritel Seri SBR013', category: 'SBN Non-Tradable' },
+    { code: 'SBR012', name: 'Savings Bond Ritel Seri SBR012', category: 'SBN Non-Tradable' },
+    { code: 'ST013', name: 'Sukuk Tabungan Seri ST013', category: 'Syariah Non-Tradable' },
+    { code: 'ST012', name: 'Sukuk Tabungan Seri ST012', category: 'Syariah Non-Tradable' },
+    { code: 'ST011', name: 'Sukuk Tabungan Seri ST011', category: 'Syariah Non-Tradable' },
+    { code: 'FR0097', name: 'Obligasi Negara Fixed Rate FR0097', category: 'Obligasi FR' },
+    { code: 'FR0098', name: 'Obligasi Negara Fixed Rate FR0098', category: 'Obligasi FR' },
+    { code: 'FR0100', name: 'Obligasi Negara Fixed Rate FR0100', category: 'Obligasi FR' },
+    { code: 'FR0101', name: 'Obligasi Negara Fixed Rate FR0101', category: 'Obligasi FR' },
+    { code: 'FR0102', name: 'Obligasi Negara Fixed Rate FR0102', category: 'Obligasi FR' },
+    { code: 'FR0103', name: 'Obligasi Negara Fixed Rate FR0103', category: 'Obligasi FR' },
+    { code: 'FR0104', name: 'Obligasi Negara Fixed Rate FR0104', category: 'Obligasi FR' },
+    { code: 'PBS032', name: 'SBSN Project Based Sukuk PBS032', category: 'Sukuk PBS' },
+    { code: 'PBS038', name: 'SBSN Project Based Sukuk PBS038', category: 'Sukuk PBS' }
+  ];
 
   // 20 Produk Reksa Dana Pasar Uang (RDPU) Populer di Indonesia
   const RDPU_POPULAR_PRODUCTS = [
@@ -522,6 +548,7 @@
 
   let rdpuCalibrations = {}; // key: productUpper -> { valueIdr, dateIso, offsetIdr }
   let rdpuSipConfig = null;  // { enabled, product, amountIdr, dayOfMonth, cagr, lastExecutedYm, updatedAt }
+  let bondPricePcts = {};    // key: seriesUpper -> number (e.g., 102.5, default 100)
 
   // Callbacks wired from app.js
   let hooks = {
@@ -554,12 +581,95 @@
     return RDPU_DEFAULT_CAGR;
   }
 
+  function getBondCouponPct(tx) {
+    const m = /\[COUPON:([0-9]+(?:\.[0-9]+)?)\]/i.exec(String((tx && tx.note) || ''));
+    if (m) {
+      const val = Number(m[1]);
+      if (isFinite(val) && val >= 0 && val <= 50) return val;
+    }
+    return null;
+  }
+
+  function getBondMaturity(tx) {
+    const m = /\[MAT:([^\]]+)\]/i.exec(String((tx && tx.note) || ''));
+    return m ? String(m[1]).trim() : '';
+  }
+
   function stripInternalTags(note) {
     return String(note || '')
       .replace(/\[SISA_KAS\]\s*/g, '')
       .replace(/\[SELL_ALL\]\s*/g, '')
       .replace(/\[CAGR:[0-9]+(?:\.[0-9]+)?\]\s*/gi, '')
+      .replace(/\[COUPON:[0-9]+(?:\.[0-9]+)?\]\s*/gi, '')
+      .replace(/\[MAT:[^\]]+\]\s*/gi, '')
       .trim();
+  }
+
+  function buildBondNote(rawNote, opts = {}) {
+    const clean = stripInternalTags(rawNote);
+    const tags = [];
+    if (opts.destination === 'cash') tags.push(SELL_TO_CASH_TAG);
+    if (opts.sellAll) tags.push(SELL_ALL_TAG);
+    if (typeof opts.couponPct === 'number' && isFinite(opts.couponPct) && opts.couponPct > 0 && opts.couponPct <= 50) {
+      tags.push(`[COUPON:${Math.round(opts.couponPct * 100) / 100}]`);
+    }
+    const mat = String(opts.maturity || '').trim();
+    if (mat) {
+      tags.push(`[MAT:${mat.replace(/[\[\]]/g, '')}]`);
+    }
+    const prefix = tags.join(' ');
+    if (prefix && clean) return `${prefix} ${clean}`;
+    return prefix || clean;
+  }
+
+  function computeMonthlyNetCoupon(nominalIdr, couponPct) {
+    const nom = Math.max(0, Number(nominalIdr) || 0);
+    const pct = Math.max(0, Number(couponPct) || 0);
+    if (nom <= 0 || pct <= 0) return 0;
+    return Math.round(nom * ((pct / 100) / 12) * 0.9);
+  }
+
+  function loadBondExtras() {
+    try {
+      const raw = localStorage.getItem(BOND_PRICE_PCT_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') bondPricePcts = parsed;
+      }
+    } catch (err) {
+      bondPricePcts = {};
+    }
+  }
+
+  function saveBondPricePcts() {
+    try {
+      localStorage.setItem(BOND_PRICE_PCT_STORAGE_KEY, JSON.stringify(bondPricePcts));
+    } catch (err) {}
+  }
+
+  function getBondPricePct(tickerKey) {
+    const key = String(tickerKey || '').trim().toUpperCase();
+    const val = bondPricePcts[key];
+    return typeof val === 'number' && isFinite(val) && val > 0 ? val : 100;
+  }
+
+  function hasCustomBondPricePct(tickerKey) {
+    const key = String(tickerKey || '').trim().toUpperCase();
+    const val = bondPricePcts[key];
+    return typeof val === 'number' && isFinite(val) && val > 0 && Math.abs(val - 100) > 1e-6;
+  }
+
+  function setBondPricePct(tickerKey, pctVal) {
+    const key = String(tickerKey || '').trim().toUpperCase();
+    if (!key) return;
+    const num = Number(pctVal);
+    if (pctVal === null || pctVal === '' || !isFinite(num) || num <= 0 || Math.abs(num - 100) < 1e-6) {
+      delete bondPricePcts[key];
+    } else {
+      bondPricePcts[key] = Math.round(num * 1000) / 1000;
+    }
+    saveBondPricePcts();
+    hooks.onChange();
   }
 
   function attachSellDestinationTag(note, destination) {
@@ -1798,6 +1908,7 @@
     manualPrices = {};
     rdpuCalibrations = {};
     rdpuSipConfig = null;
+    bondPricePcts = {};
     pendingQueue = { upserts: [], deletes: [] };
     try {
       localStorage.removeItem(JOURNAL_STORAGE_KEY);
@@ -1805,6 +1916,7 @@
       localStorage.removeItem(PENDING_SYNC_KEY);
       localStorage.removeItem(RDPU_CALIB_STORAGE_KEY);
       localStorage.removeItem(RDPU_SIP_STORAGE_KEY);
+      localStorage.removeItem(BOND_PRICE_PCT_STORAGE_KEY);
     } catch (err) {}
     hooks.onChange();
   }
@@ -1960,6 +2072,7 @@
     const isSahamId = cfg.group === 'saham_id';
     const isUsEquity = cfg.group === 'us_equity';
     const isRdpu = cfg.name === 'RDPU';
+    const isBonds = cfg.name === 'Bonds';
     const todayIso = opts.asOfDate || getTodayIso();
     const txNewestFirst = getTransactionsForAsset(cfg.name);
     // Replay chronologically (oldest first) for accurate average cost & realized P/L
@@ -1991,7 +2104,10 @@
           lastBuyPrice: 0,
           lastFxRate: tx.fx_rate_idr || lastKnownFxRate || DEFAULT_USD_RATE,
           txCount: 0,
-          rdpuLots: []
+          rdpuLots: [],
+          bondCouponWeightedSum: 0,
+          bondCouponModalSum: 0,
+          bondMaturity: ''
         });
       }
       const h = holdingsMap.get(mapKey);
@@ -2013,6 +2129,14 @@
               cagr: getRdpuCagr(tx),
               txDate: tx.tx_date
             });
+          } else if (isBonds && totalCostIdr > 0) {
+            const cPct = getBondCouponPct(tx);
+            if (cPct !== null && cPct > 0) {
+              h.bondCouponWeightedSum += totalCostIdr * cPct;
+              h.bondCouponModalSum += totalCostIdr;
+            }
+            const mat = getBondMaturity(tx);
+            if (mat) h.bondMaturity = mat;
           }
         } else {
           h.qty += tx.quantity;
@@ -2029,7 +2153,7 @@
         }
       } else if (tx.action_type === 'sell') {
         const netProceedsIdr = Math.max(0, toNum(tx.total_idr, 0) - toNum(tx.fee_idr, 0));
-        if ((isBtc || isSahamId || isUsEquity || isRdpu) && isSellToCash(tx)) {
+        if ((isBtc || isSahamId || isUsEquity || isRdpu || isBonds) && isSellToCash(tx)) {
           withdrawnToCashIdr += netProceedsIdr;
         }
         if (isRdpu) {
@@ -2067,6 +2191,40 @@
               h.costIdr = 0;
               h.costNative = 0;
               h.rdpuLots = [];
+            }
+          }
+        } else if (isBonds) {
+          const sellNominal = toNum(tx.total_idr, 0);
+          const curMv = h.costIdr * (getBondPricePct(h.ticker) / 100);
+          if (h.costIdr <= 0) {
+            h.realizedPlIdr += netProceedsIdr;
+            totalRealizedPlIdr += netProceedsIdr;
+          } else if (isSellAllTag(tx) || curMv <= 0 || sellNominal >= curMv - 1) {
+            const soldCost = h.costIdr;
+            const realized = netProceedsIdr - soldCost;
+            h.realizedPlIdr += realized;
+            totalRealizedPlIdr += realized;
+            h.qty = 0;
+            h.costIdr = 0;
+            h.costNative = 0;
+            h.bondCouponWeightedSum = 0;
+            h.bondCouponModalSum = 0;
+          } else {
+            const ratio = Math.min(1, sellNominal / curMv);
+            const soldCost = h.costIdr * ratio;
+            const realized = netProceedsIdr - soldCost;
+            h.realizedPlIdr += realized;
+            totalRealizedPlIdr += realized;
+            h.costIdr = Math.max(0, h.costIdr - soldCost);
+            h.costNative = h.costIdr;
+            h.bondCouponWeightedSum *= (1 - ratio);
+            h.bondCouponModalSum *= (1 - ratio);
+            if (h.costIdr <= 1) {
+              h.qty = 0;
+              h.costIdr = 0;
+              h.costNative = 0;
+              h.bondCouponWeightedSum = 0;
+              h.bondCouponModalSum = 0;
             }
           }
         } else if (cfg.subGroup === 'idr_fund') {
@@ -2109,7 +2267,7 @@
         const divIdr = toNum(tx.total_idr, 0);
         h.dividendIdr += divIdr;
         totalDividendIdr += divIdr;
-        if (isUsEquity && isToCash(tx)) {
+        if ((isUsEquity || isBonds) && isToCash(tx)) {
           withdrawnToCashIdr += divIdr;
         }
       }
@@ -2134,7 +2292,7 @@
       const isActive = cfg.subGroup === 'idr_fund' ? h.costIdr > 0 : h.qty > 1e-10;
       if (!isActive) return;
 
-      const manualVal = (isBtc || isRdpu) ? null : getManualPrice(cfg.name, h.ticker);
+      const manualVal = (isBtc || isRdpu || isBonds) ? null : getManualPrice(cfg.name, h.ticker);
       let avgPrice = 0;
       let currentPrice = 0;
       let marketValueIdr = 0;
@@ -2142,6 +2300,7 @@
       let hasManualPrice = manualVal !== null;
       let hasLivePrice = false;
       let rdpuMeta = null;
+      let bondMeta = null;
 
       if (cfg.group === 'saham_id') {
         const shares = h.qty * 100;
@@ -2208,8 +2367,26 @@
           isCalibrated: Boolean(calib),
           calibratedDate: calib ? calib.dateIso : null
         };
+      } else if (isBonds) {
+        const pricePct = getBondPricePct(h.ticker);
+        const isCustomPct = hasCustomBondPricePct(h.ticker);
+        avgPrice = h.costIdr;
+        marketValueIdr = h.costIdr * (pricePct / 100);
+        currentPrice = marketValueIdr;
+        hasManualPrice = isCustomPct;
+        const avgCouponPct = h.bondCouponModalSum > 0
+          ? Math.round((h.bondCouponWeightedSum / h.bondCouponModalSum) * 100) / 100
+          : null;
+        const estMonthlyNetCouponIdr = avgCouponPct ? computeMonthlyNetCoupon(h.costIdr, avgCouponPct) : 0;
+        bondMeta = {
+          pricePct,
+          isCustomPct,
+          avgCouponPct,
+          maturity: h.bondMaturity || '',
+          estMonthlyNetCouponIdr
+        };
       } else {
-        // Bonds & Dana Darurat: manualVal represents current market valuation in Rp
+        // Dana Darurat & custom funds: manualVal represents current market valuation in Rp
         avgPrice = h.costIdr;
         currentPrice = hasManualPrice ? manualVal : h.costIdr;
         marketValueIdr = currentPrice;
@@ -2238,7 +2415,8 @@
         realizedPlIdr: Math.round(h.realizedPlIdr),
         dividendIdr: Math.round(h.dividendIdr),
         effectiveUsdRate,
-        rdpuMeta
+        rdpuMeta,
+        bondMeta
       });
     });
 
@@ -2252,7 +2430,7 @@
     const allocatedIdr = typeof opts.allocatedIdr === 'number' && isFinite(opts.allocatedIdr)
       ? Math.round(opts.allocatedIdr)
       : Math.round(toNum(hooks.getAssetAllocation(cfg.name), 0));
-    const rdnDividendBonus = (isSahamId || isUsEquity) ? totalDividendIdr : 0;
+    const rdnDividendBonus = (isSahamId || isUsEquity || isBonds) ? totalDividendIdr : 0;
     const rawAvailableBalanceIdr = Math.round(allocatedIdr - totalModalIdr + totalRealizedPlIdr + rdnDividendBonus - withdrawnToCashIdr);
     const availableBalanceIdr = Math.max(0, rawAvailableBalanceIdr);
     const totalCombinedValueIdr = Math.round(availableBalanceIdr + totalEquityIdr);
@@ -2297,6 +2475,7 @@
     };
     loadLocal();
     loadRdpuExtras();
+    loadBondExtras();
     hydrateRdpuSipFromEntries();
     loadBtcPriceCache();
     startBtcAutoRefresh();
@@ -2317,6 +2496,7 @@
     getUsTickerName,
     RDPU_POPULAR_PRODUCTS,
     RDPU_DEFAULT_CAGR,
+    BONDS_POPULAR_SERIES,
     init,
     getAssetConfig,
     isSupportedAssetName,
@@ -2334,6 +2514,13 @@
     saveRdpuSipConfig,
     isRdpuSipDue,
     executeRdpuSipForCurrentMonth,
+    getBondCouponPct,
+    getBondMaturity,
+    buildBondNote,
+    computeMonthlyNetCoupon,
+    getBondPricePct,
+    hasCustomBondPricePct,
+    setBondPricePct,
     stripInternalTags,
     attachSellDestinationTag,
     fetchBtcIdrPrice,

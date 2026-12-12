@@ -1328,6 +1328,32 @@
       }
     }
 
+    // Sync Bonds valuation (Saldo Tersedia + Total Nilai Pasar Bonds Aktif) & Sisa Kas transfer
+    const bondsEntry = byInstrument.get('Bonds');
+    if (bondsEntry && window.AssetJournalStore) {
+      const bondsData = window.AssetJournalStore.computeAssetPortfolio('Bonds', state.fx.rate, {
+        allocatedIdr: bondsEntry.amount
+      });
+      if (bondsData.transactions.length > 0) {
+        const bondsAllocated = bondsEntry.amount;
+        const bondsDisplayValue = bondsData.totalCombinedValueIdr;
+        const bondsDelta = bondsDisplayValue - bondsAllocated;
+        const bondsAllocBase = (bondsData.totalModalIdr || 0) + (bondsData.availableBalanceIdr || 0);
+        const bondsAllocPlPct = bondsAllocBase > 0 ? (bondsData.unrealizedPlIdr || 0) / bondsAllocBase : 0;
+        bondsEntry.amount = bondsDisplayValue;
+        bondsEntry.btcLiveMeta = {
+          hasActivePosition: bondsData.holdings.length > 0,
+          unrealizedPlPct: bondsAllocPlPct,
+          unrealizedPlIdr: bondsData.unrealizedPlIdr,
+          livePriceUsed: false
+        };
+        if (bondsData.withdrawnToCashIdr > 0) {
+          totalCashWithInitial += bondsData.withdrawnToCashIdr;
+        }
+        cumulative += (bondsDelta + bondsData.withdrawnToCashIdr);
+      }
+    }
+
     const instruments = Array.from(byInstrument.values())
       .filter((inst) => inst.amount > 0 || (inst.btcLiveMeta && inst.btcLiveMeta.hasActivePosition));
 

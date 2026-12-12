@@ -1078,7 +1078,63 @@
       `;
     }
 
-    // Group 4B-2: Bonds & Dana Darurat
+    // Group 4B-2: Bonds (Obligasi & SBN — Default 100% + Edit Beli + Update Harga (%))
+    if (cfg.name === 'Bonds') {
+      const meta = h.bondMeta || {};
+      const pricePct = typeof meta.pricePct === 'number' ? meta.pricePct : 100;
+      const metaParts = [`Harga ${formatNumberId(pricePct, 2)}%`];
+      if (meta.avgCouponPct) metaParts.push(`Kupon ${formatNumberId(meta.avgCouponPct, 2)}% p.a.`);
+      if (meta.maturity) metaParts.push(`JT ${formatDateId(meta.maturity)}`);
+      const estNetCoupon = meta.estMonthlyNetCouponIdr > 0
+        ? maskMoney(ctx.formatRp(meta.estMonthlyNetCouponIdr))
+        : '';
+      return `
+        <article class="ad-holding-card">
+          <div class="ad-holding-top">
+            <div class="ad-holding-id">
+              <div class="ad-holding-id-row">
+                <span class="ad-ticker-badge is-fixed">${ctx.escapeHtml(h.ticker)}</span>
+                <button type="button" class="ad-edit-price-btn" data-ad-action="edit-bond-purchase"
+                  data-ticker="${ctx.escapeHtml(h.ticker)}" title="Ubah data pembelian ${ctx.escapeHtml(h.ticker)}">
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+                  <span>Edit Beli</span>
+                </button>
+              </div>
+              <span class="ad-holding-qty tabular">${ctx.escapeHtml(metaParts.join(' · '))}</span>
+            </div>
+            <div class="ad-holding-pl ${plClass} tabular">
+              <span class="ad-pl-rp">${ctx.escapeHtml(plRpText)}</span>
+              <span class="ad-pl-pct">${ctx.escapeHtml(plPctText)}</span>
+            </div>
+          </div>
+          <div class="ad-holding-grid">
+            <div class="ad-kv">
+              <span class="ad-kv-label">Total Modal (Rp)</span>
+              <span class="ad-kv-val tabular">${ctx.escapeHtml(modalRpText)}</span>
+            </div>
+            <div class="ad-kv">
+              <span class="ad-kv-label">
+                Nilai Pasar
+                <button type="button" class="ad-edit-price-btn" data-ad-action="edit-bond-price"
+                  data-ticker="${ctx.escapeHtml(h.ticker)}" title="Update harga pasar obligasi dalam persen (%)">
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+                  <span>Update Harga (%)</span>
+                </button>
+              </span>
+              <span class="ad-kv-val is-editable is-strong tabular">${ctx.escapeHtml(mvRpText)}</span>
+            </div>
+          </div>
+          ${estNetCoupon ? `
+            <div class="ad-holding-foot tabular">
+              <span>Est. Kupon Bersih/Bln: <strong>${ctx.escapeHtml(estNetCoupon)}</strong></span>
+              <span>Net pajak 10%</span>
+            </div>
+          ` : ''}
+        </article>
+      `;
+    }
+
+    // Group 4B-3: Dana Darurat & custom funds
     return `
       <article class="ad-holding-card">
         <div class="ad-holding-top">
@@ -1118,6 +1174,7 @@
     const isBtc = data.assetName === 'BTC';
     const isUsEquity = data.config && data.config.group === 'us_equity';
     const isRdpu = data.assetName === 'RDPU';
+    const isBonds = data.assetName === 'Bonds';
     if (!data.holdings.length) {
       return `
         <div class="ad-empty-card card">
@@ -1126,8 +1183,8 @@
           </div>
           <h4 class="ad-empty-title">Belum ada portofolio aktif di ${ctx.escapeHtml(data.assetName)}</h4>
           <p class="ad-empty-desc">
-            ${(isBtc || isUsEquity || isRdpu)
-              ? `Saldo Tersedia ${ctx.escapeHtml(data.assetName)} Anda saat ini <strong>${ctx.escapeHtml(maskMoney(ctx.formatRp(data.availableBalanceIdr)))}</strong>. Catat pembelian pertama untuk mulai memantau pertumbuhan ${isRdpu ? 'CAGR harian' : 'valuasi realtime'}.`
+            ${(isBtc || isUsEquity || isRdpu || isBonds)
+              ? `Saldo Tersedia ${ctx.escapeHtml(data.assetName)} Anda saat ini <strong>${ctx.escapeHtml(maskMoney(ctx.formatRp(data.availableBalanceIdr)))}</strong>. Catat pembelian pertama untuk mulai memantau ${isRdpu ? 'pertumbuhan CAGR harian' : (isBonds ? 'kupon & valuasi obligasi' : 'valuasi realtime')}.`
               : 'Catat transaksi pembelian pertama di Jurnal Transaksi untuk menghitung harga rata-rata, valuasi pasar, dan P/L secara otomatis.'}
           </p>
           <button type="button" class="btn-primary ad-empty-cta" data-ad-action="add-tx">
@@ -1157,6 +1214,8 @@
           : 'Ketuk <strong>Edit</strong> pada harga ($) jika harga pasar live belum tersedia.');
     } else if (isRdpu) {
       hintHtml = 'Valuasi tumbuh otomatis harian sesuai CAGR. Ketuk <strong>Kalibrasi Nilai</strong> untuk menyamakan dengan nilai broker.';
+    } else if (isBonds) {
+      hintHtml = 'Default nilai pasar 100% (par). Ketuk <strong>Update Harga (%)</strong> pada seri tradable (ORI/SR/FR) untuk hitung P/L pasar.';
     }
 
     return `
@@ -1191,6 +1250,9 @@
       if (cfg.group === 'us_equity' && tx.price_per_unit > 0) {
         return `${cfg.dividendLabel}: ${formatUsdVal(tx.price_per_unit, 2)} (Kurs ${ctx.formatRp(tx.fx_rate_idr)})`;
       }
+      if (cfg.name === 'Bonds') {
+        return 'Kupon bersih diterima';
+      }
       return `${cfg.dividendLabel} masuk`;
     }
     if (cfg.name === 'RDPU') {
@@ -1200,6 +1262,18 @@
       }
       const isAll = store && store.isSellAllTag && store.isSellAllTag(tx);
       return isAll ? 'Pencairan RDPU · Jual Semua' : 'Pencairan RDPU';
+    }
+    if (cfg.name === 'Bonds') {
+      if (tx.action_type === 'buy') {
+        const cPct = store && store.getBondCouponPct ? store.getBondCouponPct(tx) : null;
+        const mat = store && store.getBondMaturity ? store.getBondMaturity(tx) : '';
+        const parts = ['Pembelian Obligasi'];
+        if (cPct) parts.push(`Kupon ${formatNumberId(cPct, 2)}% p.a.`);
+        if (mat) parts.push(`JT ${formatDateId(mat)}`);
+        return parts.join(' · ');
+      }
+      const isAll = store && store.isSellAllTag && store.isSellAllTag(tx);
+      return isAll ? 'Penjualan / Jatuh Tempo · Jual Semua' : 'Penjualan Obligasi';
     }
     if (cfg.group === 'saham_id') {
       const shares = Math.round(tx.quantity * 100);
@@ -1225,6 +1299,7 @@
     const isSahamId = cfg.group === 'saham_id';
     const isUsEquity = cfg.group === 'us_equity';
     const isRdpu = cfg.name === 'RDPU';
+    const isBonds = cfg.name === 'Bonds';
     const headerHtml = `
       <div class="ad-journal-bar">
         <span class="ad-journal-count">${data.transactions.length} Transaksi Tercatat</span>
@@ -1261,7 +1336,7 @@
         ? formatUsdVal(tx.quantity * tx.price_per_unit, 2)
         : (cfg.subGroup === 'usd_cash' && tx.action_type !== 'dividend' ? formatUsdVal(tx.quantity, 2) : null);
       const isCashDest = store && (store.isToCash ? store.isToCash(tx) : store.isSellToCash(tx));
-      const toCashBadge = ((isBtc || isSahamId || isUsEquity || isRdpu) && isCashDest)
+      const toCashBadge = ((isBtc || isSahamId || isUsEquity || isRdpu || isBonds) && isCashDest)
         ? '<span class="ad-dest-pill">→ Sisa Kas</span>'
         : '';
       const cleanNote = (store && store.stripInternalTags) ? store.stripInternalTags(tx.note) : tx.note;
@@ -1328,7 +1403,8 @@
     const isSahamId = cfg.group === 'saham_id';
     const isUsEquity = cfg.group === 'us_equity';
     const isRdpu = cfg.name === 'RDPU';
-    const hasRdnFlow = isBtc || isSahamId || isUsEquity || isRdpu;
+    const isBonds = cfg.name === 'Bonds';
+    const hasRdnFlow = isBtc || isSahamId || isUsEquity || isRdpu || isBonds;
     const user = ctx.getAuthUser();
     const syncBadge = user
       ? (data.pendingCount > 0 ? 'Menunggu Sync' : 'Cloud Sync')
@@ -1402,6 +1478,8 @@
           <span>${ctx.escapeHtml(sipLabel)}</span>
         </button>
       `;
+    } else if (isBonds) {
+      summaryHeadRightHtml = '';
     }
 
     const rdpuSipBannerHtml = (isRdpu && data.rdpuSipDue && data.rdpuSip) ? `
@@ -1460,7 +1538,7 @@
           <div class="ad-summary-grid ${hasRdnFlow ? 'is-btc-grid' : ''}">
             ${hasRdnFlow ? `
               <div class="ad-stat-box is-rdn">
-                <span class="ad-stat-label">${isRdpu ? 'Saldo Tersedia (RDPU)' : `Saldo Tersedia (RDN ${ctx.escapeHtml(cfg.name)})`}</span>
+                <span class="ad-stat-label">${(isRdpu || isBonds) ? `Saldo Tersedia (${ctx.escapeHtml(cfg.name)})` : `Saldo Tersedia (RDN ${ctx.escapeHtml(cfg.name)})`}</span>
                 <span class="ad-stat-val is-blue tabular">${ctx.escapeHtml(maskMoney(ctx.formatRp(data.availableBalanceIdr)))}</span>
                 <span class="ad-stat-sub tabular">Alokasi: ${ctx.escapeHtml(maskMoney(ctx.formatRp(data.allocatedIdr)))}</span>
               </div>
@@ -1888,6 +1966,183 @@
   }
 
   // --------------------------------------------------------------------------
+  // Bonds Helpers: Series Autocomplete & Update Harga (%) Modal
+  // --------------------------------------------------------------------------
+
+  function bindBondSeriesAutocomplete(inputEl, acEl, holdings = [], prioritizeActive = false, onSelect = null) {
+    const store = global.AssetJournalStore;
+    if (!inputEl || !acEl || !store) return;
+
+    const seriesList = Array.isArray(store.BONDS_POPULAR_SERIES) ? store.BONDS_POPULAR_SERIES : [];
+    const activeMap = new Map(
+      (holdings || []).map((h) => [String(h.ticker || '').trim().toUpperCase(), h])
+    );
+
+    const renderSuggestions = (queryRaw) => {
+      const q = String(queryRaw || '').trim().toUpperCase();
+      let matches = [];
+      const seen = new Set();
+
+      const pushItem = (code, name, category, holdingObj) => {
+        const key = String(code || '').trim().toUpperCase();
+        if (!key || seen.has(key)) return;
+        seen.add(key);
+        matches.push({ code: key, name, category, holding: holdingObj || activeMap.get(key) || null });
+      };
+
+      if (!q) {
+        if (prioritizeActive) {
+          (holdings || []).forEach((h) => {
+            const match = seriesList.find((s) => s.code === h.ticker.toUpperCase());
+            pushItem(h.ticker, match ? match.name : 'Seri Aktif', match ? match.category : 'Aktif', h);
+          });
+        }
+        seriesList.slice(0, 8).forEach((s) => pushItem(s.code, s.name, s.category));
+        matches = matches.slice(0, 8);
+      } else {
+        const prefix = [];
+        const contains = [];
+
+        (holdings || []).forEach((h) => {
+          const c = String(h.ticker || '').toUpperCase();
+          if (c.includes(q)) {
+            prefix.push({ code: c, name: 'Portofolio Aktif', category: 'Aktif', holding: h });
+          }
+        });
+
+        seriesList.forEach((s) => {
+          const cU = s.code.toUpperCase();
+          const nU = s.name.toUpperCase();
+          const catU = String(s.category || '').toUpperCase();
+          if (cU.startsWith(q)) prefix.push({ ...s, holding: activeMap.get(cU) || null });
+          else if (cU.includes(q) || nU.includes(q) || catU.includes(q)) contains.push({ ...s, holding: activeMap.get(cU) || null });
+        });
+
+        [...prefix, ...contains].forEach((m) => pushItem(m.code, m.name, m.category, m.holding));
+        matches = matches.slice(0, 8);
+      }
+
+      if (!matches.length) {
+        acEl.hidden = true;
+        acEl.innerHTML = '';
+        return;
+      }
+
+      acEl.innerHTML = matches.map((m) => `
+        <button type="button" class="ad-ac-item" data-ac-bond="${ctx.escapeHtml(m.code)}">
+          <span class="ad-ac-code">${ctx.escapeHtml(m.code)}</span>
+          <span class="ad-ac-name">${ctx.escapeHtml(m.name)}</span>
+          ${m.holding
+            ? `<span class="ad-ac-tag tabular">${ctx.escapeHtml(formatRpCompact(m.holding.marketValueIdr))}</span>`
+            : `<span class="ad-ac-tag">${ctx.escapeHtml(m.category || 'SBN')}</span>`}
+        </button>
+      `).join('');
+      acEl.hidden = false;
+    };
+
+    inputEl.addEventListener('focus', () => renderSuggestions(inputEl.value));
+    inputEl.addEventListener('input', () => {
+      const cleaned = inputEl.value.toUpperCase().replace(/[^A-Z0-9 -]/g, '').slice(0, 20);
+      if (inputEl.value !== cleaned) inputEl.value = cleaned;
+      renderSuggestions(cleaned);
+      if (onSelect) onSelect(cleaned, false);
+    });
+    inputEl.addEventListener('blur', () => {
+      setTimeout(() => { acEl.hidden = true; }, 160);
+    });
+    acEl.addEventListener('mousedown', (e) => {
+      const btn = e.target.closest('[data-ac-bond]');
+      if (!btn) return;
+      e.preventDefault();
+      const code = btn.dataset.acBond;
+      inputEl.value = code;
+      acEl.hidden = true;
+      if (onSelect) onSelect(code, true);
+    });
+  }
+
+  function openBondPricePctModal(ticker) {
+    const store = global.AssetJournalStore;
+    const data = store.computeAssetPortfolio('Bonds', ctx.getUsdRate());
+    const holding = data.holdings.find((h) => h.ticker.toUpperCase() === String(ticker || '').toUpperCase());
+    if (!holding) return;
+
+    const meta = holding.bondMeta || {};
+    const curPct = typeof meta.pricePct === 'number' ? meta.pricePct : 100;
+    const isCustom = Boolean(meta.isCustomPct);
+
+    ctx.openModal(`
+      <div class="sheet-handle"></div>
+      <div class="sheet-head">
+        <h3 class="sheet-title">Update Harga (%) — ${ctx.escapeHtml(holding.ticker)}</h3>
+        <button type="button" class="icon-btn" data-action="close-modal">&times;</button>
+      </div>
+      <form id="ad-bond-pct-form" class="ad-form">
+        <div class="form-group">
+          <label class="form-label" for="ad-bond-pct-input">Harga Pasar Obligasi (% dari Par)</label>
+          <div class="ad-input-wrap">
+            <span class="ad-input-prefix">%</span>
+            <input id="ad-bond-pct-input" class="form-input ad-has-prefix tabular" type="text"
+              inputmode="decimal" placeholder="cth: 102.5"
+              value="${ctx.escapeHtml(String(curPct))}" required autocomplete="off" />
+          </div>
+          <span class="ad-field-hint tabular" id="ad-bond-pct-preview">
+            Modal: ${ctx.escapeHtml(ctx.formatRp(holding.costIdr))} &middot; Nilai Pasar: <strong>${ctx.escapeHtml(ctx.formatRp(holding.marketValueIdr))}</strong>
+          </span>
+        </div>
+
+        <div class="sheet-footer">
+          ${isCustom
+            ? `<button type="button" class="btn-secondary" id="ad-bond-pct-reset">Reset 100%</button>`
+            : `<button type="button" class="btn-secondary" data-action="close-modal">Batal</button>`}
+          <button type="submit" class="btn-primary" style="flex:1">Simpan Harga</button>
+        </div>
+      </form>
+    `);
+
+    const inp = document.getElementById('ad-bond-pct-input');
+    const prevEl = document.getElementById('ad-bond-pct-preview');
+    if (inp) {
+      inp.addEventListener('input', () => {
+        const pct = parseFlexNumber(inp.value);
+        if (prevEl && isFinite(pct) && pct > 0) {
+          const mv = Math.round(holding.costIdr * (pct / 100));
+          const pl = mv - holding.costIdr;
+          prevEl.innerHTML = `Modal: ${ctx.escapeHtml(ctx.formatRp(holding.costIdr))} &middot; Nilai Pasar: <strong>${ctx.escapeHtml(ctx.formatRp(mv))}</strong> (${ctx.escapeHtml(formatSignedRp(pl))})`;
+        }
+      });
+      setTimeout(() => { inp.focus(); inp.select(); }, 60);
+    }
+
+    const resetBtn = document.getElementById('ad-bond-pct-reset');
+    if (resetBtn) {
+      resetBtn.addEventListener('click', () => {
+        store.setBondPricePct(holding.ticker, 100);
+        ctx.closeModal();
+        render();
+        ctx.showToast(`Harga ${holding.ticker} dikembalikan ke 100% (par)`);
+      });
+    }
+
+    const form = document.getElementById('ad-bond-pct-form');
+    if (form) {
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const pct = parseFlexNumber(inp.value);
+        if (!isFinite(pct) || pct <= 0 || pct > 300) {
+          ctx.showToast('Masukkan persentase harga yang valid (cth: 100 atau 102.5)');
+          inp.focus();
+          return;
+        }
+        store.setBondPricePct(holding.ticker, pct);
+        ctx.closeModal();
+        render();
+        ctx.showToast(`Harga pasar ${holding.ticker} diperbarui ke ${formatNumberId(pct, 2)}%`);
+      });
+    }
+  }
+
+  // --------------------------------------------------------------------------
   // Modal: Adaptive Add / Edit Transaction Form
   // --------------------------------------------------------------------------
 
@@ -1898,20 +2153,22 @@
     const isSahamId = cfg.group === 'saham_id';
     const isUsEquity = cfg.group === 'us_equity';
     const isRdpu = cfg.name === 'RDPU';
+    const isBonds = cfg.name === 'Bonds';
     const isEdit = Boolean(editTx);
     const liveFx = Math.round(ctx.getUsdRate() || 16000);
     const currentData = store.computeAssetPortfolio(cfg.name, liveFx);
     const btcMarket = isBtc ? (store.getBtcMarketState() || {}) : {};
     const btcLivePrice = isBtc && btcMarket.priceIdr > 0 ? Math.round(btcMarket.priceIdr) : 0;
 
-    // Available balance cap for BTC / Saham ID / US Equity / RDPU Buy (if editing an existing buy, add back its previous total+fee)
-    const editPrevBuyCost = ((isBtc || isSahamId || isUsEquity || isRdpu) && isEdit && editTx.action_type === 'buy')
+    // Available balance cap for BTC / Saham ID / US Equity / RDPU / Bonds Buy (if editing an existing buy, add back its previous total+fee)
+    const editPrevBuyCost = ((isBtc || isSahamId || isUsEquity || isRdpu || isBonds) && isEdit && editTx.action_type === 'buy')
       ? (Math.round(Number(editTx.total_idr) || 0) + Math.round(Number(editTx.fee_idr) || 0))
       : 0;
     const maxBtcBuyIdr = isBtc ? Math.max(0, currentData.availableBalanceIdr + editPrevBuyCost) : Infinity;
     const maxSahamBuyIdr = isSahamId ? Math.max(0, currentData.availableBalanceIdr + editPrevBuyCost) : Infinity;
     const maxUsBuyIdr = isUsEquity ? Math.max(0, currentData.availableBalanceIdr + editPrevBuyCost) : Infinity;
     const maxRdpuBuyIdr = isRdpu ? Math.max(0, currentData.availableBalanceIdr + editPrevBuyCost) : Infinity;
+    const maxBondBuyIdr = isBonds ? Math.max(0, currentData.availableBalanceIdr + editPrevBuyCost) : Infinity;
 
     // Max BTC qty available to sell (if editing an existing sell, add back its previous qty)
     const activeBtcHolding = isBtc && currentData.holdings[0] ? currentData.holdings[0] : null;
@@ -1951,6 +2208,13 @@
       return currentData.holdings.find((item) => item.ticker.toUpperCase() === key) || null;
     };
 
+    const getActiveBondHolding = (seriesRaw) => {
+      if (!isBonds) return null;
+      const key = String(seriesRaw || '').trim().toUpperCase();
+      if (!key) return null;
+      return currentData.holdings.find((item) => item.ticker.toUpperCase() === key) || null;
+    };
+
     let currentAction = editTx ? editTx.action_type : 'buy';
     if ((isBtc || isRdpu) && currentAction === 'dividend') currentAction = 'buy';
 
@@ -1961,6 +2225,9 @@
     let usDivDest = (isUsEquity && isEdit && editTx.action_type === 'dividend' && editIsToCash) ? 'cash' : 'rdn';
     let rdpuSellDest = (isRdpu && isEdit && editTx.action_type === 'sell' && editIsToCash) ? 'cash' : 'rdn';
     let rdpuSellAll = (isRdpu && isEdit && editTx.action_type === 'sell' && store.isSellAllTag && store.isSellAllTag(editTx));
+    let bondSellDest = (isBonds && isEdit && editTx.action_type === 'sell' && editIsToCash) ? 'cash' : 'rdn';
+    let bondCouponDest = (isBonds && isEdit && editTx.action_type === 'dividend' && editIsToCash) ? 'cash' : 'rdn';
+    let bondSellAll = (isBonds && isEdit && editTx.action_type === 'sell' && store.isSellAllTag && store.isSellAllTag(editTx));
     let btcSellUseMaxQty = false;
     let usSellUseMaxQty = false;
     let liveFetchSeq = 0;
@@ -1983,6 +2250,12 @@
       : '';
     const initCagr = isRdpu
       ? String(editTx && store.getRdpuCagr ? store.getRdpuCagr(editTx) : (store.RDPU_DEFAULT_CAGR || 4.7))
+      : '';
+    const initBondCoupon = isBonds && editTx && store.getBondCouponPct
+      ? (store.getBondCouponPct(editTx) !== null ? String(store.getBondCouponPct(editTx)) : '')
+      : '';
+    const initBondMaturity = isBonds && editTx && store.getBondMaturity
+      ? store.getBondMaturity(editTx)
       : '';
     const initDate = editTx ? editTx.tx_date : store.getTodayIso();
     const initNote = editTx
@@ -2411,18 +2684,20 @@
       const totalVal = preserveValues.total !== undefined ? preserveValues.total : initTotalIdr;
 
       const cagrVal = preserveValues.cagr !== undefined ? preserveValues.cagr : initCagr;
+      const bondCouponVal = preserveValues.bondCoupon !== undefined ? preserveValues.bondCoupon : initBondCoupon;
+      const bondMatVal = preserveValues.bondMaturity !== undefined ? preserveValues.bondMaturity : initBondMaturity;
 
       if (feeGroup) {
         feeGroup.style.display = action === 'dividend' ? 'none' : '';
       }
 
       const tickerFieldHtml = cfg.hasTicker ? (
-        (isSahamId || isUsEquity) ? `
+        (isSahamId || isUsEquity || isBonds) ? `
           <div class="form-group">
             <label class="form-label" for="ad-f-ticker">${ctx.escapeHtml(cfg.tickerLabel)}</label>
             <div class="ad-ac-wrap">
               <input id="ad-f-ticker" class="form-input is-upper"
-                type="text" maxlength="${isUsEquity ? 10 : 6}" placeholder="${ctx.escapeHtml(cfg.tickerPlaceholder)}"
+                type="text" maxlength="${isBonds ? 20 : (isUsEquity ? 10 : 6)}" placeholder="${ctx.escapeHtml(cfg.tickerPlaceholder)}"
                 value="${ctx.escapeHtml(tickerVal)}" required autocomplete="off" />
               <div id="ad-ticker-ac" class="ad-ac-dropdown" hidden></div>
             </div>
@@ -2629,6 +2904,47 @@
               usDivDest = b.dataset.dest === 'cash' ? 'cash' : 'rdn';
               divDestSwitch.querySelectorAll('.ad-dest-btn').forEach((btn) => {
                 btn.classList.toggle('active', btn.dataset.dest === usDivDest);
+              });
+              updatePreview();
+            });
+          }
+        } else if (isBonds) {
+          const initBondH = getActiveBondHolding(tickerVal);
+          const initEstCoupon = (initBondH && initBondH.bondMeta && initBondH.bondMeta.estMonthlyNetCouponIdr > 0)
+            ? initBondH.bondMeta.estMonthlyNetCouponIdr
+            : 0;
+          const couponInitVal = totalVal || (initEstCoupon > 0 ? Math.round(initEstCoupon).toLocaleString('id-ID') : '');
+          fieldsEl.innerHTML = `
+            ${tickerFieldHtml}
+            <div class="form-group">
+              <div class="ad-label-row">
+                <label class="form-label" for="ad-f-total">Nominal Kupon Bersih (Rp)</label>
+                <span class="ad-avail-hint tabular" id="ad-bond-coupon-hint">
+                  ${initEstCoupon > 0 ? `Est./bln: <strong>${ctx.escapeHtml(ctx.formatRp(initEstCoupon))}</strong>` : 'Potong pajak 10%'}
+                </span>
+              </div>
+              <div class="ad-input-wrap">
+                <span class="ad-input-prefix">Rp</span>
+                <input id="ad-f-total" class="form-input ad-has-prefix tabular" type="text" inputmode="numeric"
+                  placeholder="cth: 150.000" value="${ctx.escapeHtml(couponInitVal)}" required autocomplete="off" />
+              </div>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Tujuan Dana Kupon</label>
+              <div class="ad-dest-switch" id="ad-bond-coupon-dest-switch">
+                <button type="button" class="ad-dest-btn ${bondCouponDest === 'rdn' ? 'active' : ''}" data-dest="rdn">Saldo Tersedia Bonds</button>
+                <button type="button" class="ad-dest-btn ${bondCouponDest === 'cash' ? 'active' : ''}" data-dest="cash">Masuk ke Sisa Kas</button>
+              </div>
+            </div>
+          `;
+          const couponDestSwitch = document.getElementById('ad-bond-coupon-dest-switch');
+          if (couponDestSwitch) {
+            couponDestSwitch.addEventListener('click', (e) => {
+              const b = e.target.closest('[data-dest]');
+              if (!b) return;
+              bondCouponDest = b.dataset.dest === 'cash' ? 'cash' : 'rdn';
+              couponDestSwitch.querySelectorAll('.ad-dest-btn').forEach((btn) => {
+                btn.classList.toggle('active', btn.dataset.dest === bondCouponDest);
               });
               updatePreview();
             });
@@ -3102,7 +3418,119 @@
           cagrEl.addEventListener('input', () => updatePreview());
         }
       }
-      // Group 4B-2: Bonds & Dana Darurat (Buy / Sell)
+      // Group 4B-2: Bonds (Nominal Rp + Max / Jual Semua + Kupon % + Jatuh Tempo + Tujuan Dana)
+      else if (isBonds) {
+        if (action === 'buy') {
+          bondSellAll = false;
+          fieldsEl.innerHTML = `
+            ${tickerFieldHtml}
+            <div class="form-group">
+              <div class="ad-label-row">
+                <label class="form-label" for="ad-f-total">Nominal Beli (Rp)</label>
+                <span class="ad-avail-hint tabular">Tersedia: <strong>${ctx.escapeHtml(ctx.formatRp(maxBondBuyIdr))}</strong></span>
+              </div>
+              <div class="ad-input-with-max">
+                <div class="ad-input-wrap" style="flex:1">
+                  <span class="ad-input-prefix">Rp</span>
+                  <input id="ad-f-total" class="form-input ad-has-prefix tabular" type="text" inputmode="numeric"
+                    placeholder="cth: 10.000.000" value="${ctx.escapeHtml(totalVal)}" required autocomplete="off" />
+                </div>
+                <button type="button" class="ad-max-btn" id="ad-bond-max-buy" ${maxBondBuyIdr <= 0 ? 'disabled' : ''}>Max</button>
+              </div>
+            </div>
+            <div class="ad-row-2">
+              <div class="form-group">
+                <label class="form-label" for="ad-f-bond-coupon">Kupon % p.a. (opsional)</label>
+                <input id="ad-f-bond-coupon" class="form-input tabular" type="text" inputmode="decimal"
+                  placeholder="cth: 6.30" value="${ctx.escapeHtml(bondCouponVal)}" autocomplete="off" />
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="ad-f-bond-mat">Jatuh Tempo (opsional)</label>
+                <input id="ad-f-bond-mat" class="form-input" type="date"
+                  value="${ctx.escapeHtml(bondMatVal)}" />
+              </div>
+            </div>
+          `;
+        } else {
+          // Bonds Sell
+          const initBondH = getActiveBondHolding(tickerVal);
+          const initMv = initBondH ? initBondH.marketValueIdr : 0;
+          fieldsEl.innerHTML = `
+            ${tickerFieldHtml}
+            <div class="form-group">
+              <div class="ad-label-row">
+                <label class="form-label" for="ad-f-total">Nominal Jual (Rp)</label>
+                <span class="ad-avail-hint tabular" id="ad-bond-sell-hint">
+                  ${initBondH ? `Nilai pasar: <strong>${ctx.escapeHtml(ctx.formatRp(initMv))}</strong>` : 'Pilih seri obligasi'}
+                </span>
+              </div>
+              <div class="ad-input-with-max">
+                <div class="ad-input-wrap" style="flex:1">
+                  <span class="ad-input-prefix">Rp</span>
+                  <input id="ad-f-total" class="form-input ad-has-prefix tabular" type="text" inputmode="numeric"
+                    placeholder="cth: 10.000.000" value="${ctx.escapeHtml(totalVal)}" required autocomplete="off" />
+                </div>
+                <button type="button" class="ad-max-btn" id="ad-bond-sell-all" ${initMv <= 0 ? 'disabled' : ''}>Jual Semua</button>
+              </div>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Tujuan Dana Hasil Jual</label>
+              <div class="ad-dest-switch" id="ad-bond-dest-switch">
+                <button type="button" class="ad-dest-btn ${bondSellDest === 'rdn' ? 'active' : ''}" data-dest="rdn">Saldo Tersedia Bonds</button>
+                <button type="button" class="ad-dest-btn ${bondSellDest === 'cash' ? 'active' : ''}" data-dest="cash">Masuk ke Sisa Kas</button>
+              </div>
+            </div>
+          `;
+        }
+
+        const maxBuyBtn = document.getElementById('ad-bond-max-buy');
+        const sellAllBtn = document.getElementById('ad-bond-sell-all');
+        const destSwitch = document.getElementById('ad-bond-dest-switch');
+        const totalEl = document.getElementById('ad-f-total');
+        const couponEl = document.getElementById('ad-f-bond-coupon');
+
+        if (maxBuyBtn && totalEl) {
+          maxBuyBtn.addEventListener('click', () => {
+            const feeNow = Math.max(0, parseIdrInput(feeInput ? feeInput.value : '') || 0);
+            const maxNominal = Math.max(0, maxBondBuyIdr - feeNow);
+            totalEl.value = maxNominal > 0 ? Math.round(maxNominal).toLocaleString('id-ID') : '';
+            updatePreview();
+          });
+        }
+        if (sellAllBtn && totalEl) {
+          sellAllBtn.addEventListener('click', () => {
+            const tEl = document.getElementById('ad-f-ticker');
+            const h = getActiveBondHolding(tEl ? tEl.value : '');
+            if (!h || h.marketValueIdr <= 0) {
+              ctx.showToast('Belum ada posisi aktif seri obligasi ini');
+              return;
+            }
+            totalEl.value = Math.round(h.marketValueIdr).toLocaleString('id-ID');
+            bondSellAll = true;
+            updatePreview();
+          });
+        }
+        if (destSwitch) {
+          destSwitch.addEventListener('click', (e) => {
+            const b = e.target.closest('[data-dest]');
+            if (!b) return;
+            bondSellDest = b.dataset.dest === 'cash' ? 'cash' : 'rdn';
+            destSwitch.querySelectorAll('.ad-dest-btn').forEach((btn) => {
+              btn.classList.toggle('active', btn.dataset.dest === bondSellDest);
+            });
+            updatePreview();
+          });
+        }
+        if (totalEl) {
+          totalEl.addEventListener('input', () => {
+            bondSellAll = false;
+          });
+        }
+        if (couponEl) {
+          couponEl.addEventListener('input', () => updatePreview());
+        }
+      }
+      // Group 4B-3: Dana Darurat & custom funds (Buy / Sell)
       else {
         fieldsEl.innerHTML = `
           ${tickerFieldHtml}
@@ -3164,6 +3592,47 @@
             updateRdpuSellContext(prod);
           });
         }
+      } else if (isBonds) {
+        const tEl = document.getElementById('ad-f-ticker');
+        const acEl = document.getElementById('ad-ticker-ac');
+        const updateBondContext = (seriesCode, fromDropdown) => {
+          bondSellAll = false;
+          const h = getActiveBondHolding(seriesCode);
+          if (currentAction === 'sell') {
+            const hintEl = document.getElementById('ad-bond-sell-hint');
+            const btnEl = document.getElementById('ad-bond-sell-all');
+            if (hintEl) {
+              hintEl.innerHTML = h
+                ? `Nilai pasar: <strong>${ctx.escapeHtml(ctx.formatRp(h.marketValueIdr))}</strong>`
+                : (seriesCode ? 'Belum ada posisi aktif' : 'Pilih seri obligasi');
+            }
+            if (btnEl) btnEl.disabled = !h || h.marketValueIdr <= 0;
+          } else if (currentAction === 'dividend') {
+            const cHint = document.getElementById('ad-bond-coupon-hint');
+            const totalEl = document.getElementById('ad-f-total');
+            const estNet = (h && h.bondMeta && h.bondMeta.estMonthlyNetCouponIdr > 0)
+              ? h.bondMeta.estMonthlyNetCouponIdr
+              : 0;
+            if (cHint) {
+              cHint.innerHTML = estNet > 0
+                ? `Est./bln: <strong>${ctx.escapeHtml(ctx.formatRp(estNet))}</strong>`
+                : 'Potong pajak 10%';
+            }
+            if (fromDropdown && totalEl && estNet > 0) {
+              totalEl.value = Math.round(estNet).toLocaleString('id-ID');
+            }
+          }
+          updatePreview();
+        };
+        if (tEl && acEl) {
+          bindBondSeriesAutocomplete(
+            tEl,
+            acEl,
+            currentData.holdings,
+            currentAction === 'sell' || currentAction === 'dividend',
+            (code, fromDropdown) => updateBondContext(code, fromDropdown)
+          );
+        }
       }
 
       updatePreview();
@@ -3176,13 +3645,17 @@
       const fxEl = document.getElementById('ad-f-fx');
       const totalEl = document.getElementById('ad-f-total');
       const cagrEl = document.getElementById('ad-f-cagr');
+      const bondCouponEl = document.getElementById('ad-f-bond-coupon');
+      const bondMatEl = document.getElementById('ad-f-bond-mat');
       return {
         ticker: tickerEl ? tickerEl.value.trim() : '',
         qty: qtyEl ? qtyEl.value.trim() : '',
         price: priceEl ? priceEl.value.trim() : '',
         fx: fxEl ? fxEl.value.trim() : '',
         total: totalEl ? totalEl.value.trim() : '',
-        cagr: cagrEl ? cagrEl.value.trim() : ''
+        cagr: cagrEl ? cagrEl.value.trim() : '',
+        bondCoupon: bondCouponEl ? bondCouponEl.value.trim() : '',
+        bondMaturity: bondMatEl ? bondMatEl.value.trim() : ''
       };
     }
 
@@ -3191,15 +3664,20 @@
       const feeIdr = Math.max(0, parseIdrInput(feeInput ? feeInput.value : '') || 0);
       const txDate = (document.getElementById('ad-tx-date') || {}).value || store.getTodayIso();
       const rawNote = ((document.getElementById('ad-tx-note') || {}).value || '').trim();
-      const sellDest = isBtc ? btcSellDest : (isSahamId ? sahamSellDest : (isUsEquity ? usSellDest : (isRdpu ? rdpuSellDest : 'rdn')));
-      const attachDest = ((isBtc || isSahamId || isUsEquity || isRdpu) && currentAction === 'sell')
+      const sellDest = isBtc ? btcSellDest : (isSahamId ? sahamSellDest : (isUsEquity ? usSellDest : (isRdpu ? rdpuSellDest : (isBonds ? bondSellDest : 'rdn'))));
+      const attachDest = ((isBtc || isSahamId || isUsEquity || isRdpu || isBonds) && currentAction === 'sell')
         ? sellDest
-        : ((isUsEquity && currentAction === 'dividend') ? usDivDest : null);
+        : ((isUsEquity && currentAction === 'dividend') ? usDivDest : ((isBonds && currentAction === 'dividend') ? bondCouponDest : null));
 
       const parsedCagr = isRdpu ? parseFlexNumber(v.cagr) : NaN;
       const rdpuCagr = isFinite(parsedCagr) && parsedCagr >= 0 && parsedCagr <= 50
         ? Math.round(parsedCagr * 100) / 100
         : (store.RDPU_DEFAULT_CAGR || 4.7);
+
+      const parsedBondCoupon = isBonds ? parseFlexNumber(v.bondCoupon) : NaN;
+      const bondCouponPct = isFinite(parsedBondCoupon) && parsedBondCoupon > 0 && parsedBondCoupon <= 50
+        ? Math.round(parsedBondCoupon * 100) / 100
+        : null;
 
       let note = rawNote;
       if (isRdpu && store.buildRdpuNote) {
@@ -3207,6 +3685,13 @@
           destination: currentAction === 'sell' ? rdpuSellDest : 'rdn',
           sellAll: currentAction === 'sell' && rdpuSellAll,
           cagr: currentAction === 'buy' ? rdpuCagr : undefined
+        });
+      } else if (isBonds && store.buildBondNote) {
+        note = store.buildBondNote(rawNote, {
+          destination: currentAction === 'sell' ? bondSellDest : (currentAction === 'dividend' ? bondCouponDest : 'rdn'),
+          sellAll: currentAction === 'sell' && bondSellAll,
+          couponPct: currentAction === 'buy' ? bondCouponPct : undefined,
+          maturity: currentAction === 'buy' ? v.bondMaturity : ''
         });
       } else if (attachDest && store.attachSellDestinationTag) {
         note = store.attachSellDestinationTag(rawNote, attachDest);
@@ -3274,13 +3759,14 @@
       return {
         asset_name: cfg.name,
         action_type: currentAction,
-        ticker: isBtc ? 'BTC' : ((isSahamId || isUsEquity) ? v.ticker.toUpperCase() : v.ticker),
+        ticker: isBtc ? 'BTC' : ((isSahamId || isUsEquity || isBonds) ? v.ticker.toUpperCase() : v.ticker),
         quantity,
         price_per_unit: pricePerUnit,
         fx_rate_idr: fxRateIdr,
         total_idr: totalIdr,
         totalUsd,
         rdpuCagr: isRdpu ? rdpuCagr : null,
+        bondCouponPct: isBonds ? bondCouponPct : null,
         fee_idr: currentAction === 'dividend' ? 0 : Math.round(feeIdr),
         currency: cfg.currency,
         tx_date: txDate,
@@ -3291,6 +3777,53 @@
     function updatePreview() {
       if (!previewEl) return;
       const p = computeFormPayload();
+      if (isBonds) {
+        if (p.action_type === 'buy') {
+          const actualCost = p.total_idr + p.fee_idr;
+          const estNetMonthly = (p.bondCouponPct && store.computeMonthlyNetCoupon)
+            ? store.computeMonthlyNetCoupon(p.total_idr, p.bondCouponPct)
+            : 0;
+          if (estNetMonthly > 0) {
+            previewEl.innerHTML = `
+              <span class="ad-calc-label">Est. Kupon Bersih / Bulan</span>
+              <div class="ad-calc-values">
+                <strong class="ad-calc-idr">${ctx.escapeHtml(ctx.formatRp(estNetMonthly))}</strong>
+                <span class="ad-calc-usd">Net pajak 10% · Total Modal: ${ctx.escapeHtml(ctx.formatRp(actualCost))}</span>
+              </div>
+            `;
+          } else {
+            previewEl.innerHTML = `
+              <span class="ad-calc-label">Estimasi Total Modal</span>
+              <div class="ad-calc-values">
+                <strong class="ad-calc-idr">${ctx.escapeHtml(ctx.formatRp(actualCost))}</strong>
+                <span class="ad-calc-usd">Isi Kupon % untuk lihat estimasi kupon/bln</span>
+              </div>
+            `;
+          }
+          return;
+        }
+        if (p.action_type === 'sell') {
+          const netIdr = Math.max(0, p.total_idr - p.fee_idr);
+          const destText = bondSellDest === 'cash' ? 'ke Sisa Kas' : 'ke Saldo Bonds';
+          previewEl.innerHTML = `
+            <span class="ad-calc-label">Estimasi Dana Diterima</span>
+            <div class="ad-calc-values">
+              <strong class="ad-calc-idr">${ctx.escapeHtml(ctx.formatRp(netIdr))}</strong>
+              <span class="ad-calc-usd">${bondSellAll ? 'Jual Semua · ' : ''}${ctx.escapeHtml(destText)}</span>
+            </div>
+          `;
+          return;
+        }
+        const cDestText = bondCouponDest === 'cash' ? 'Masuk ke Sisa Kas' : 'Masuk ke Saldo Tersedia Bonds';
+        previewEl.innerHTML = `
+          <span class="ad-calc-label">Total Kupon Bersih</span>
+          <div class="ad-calc-values">
+            <strong class="ad-calc-idr">${ctx.escapeHtml(ctx.formatRp(p.total_idr))}</strong>
+            <span class="ad-calc-usd">${ctx.escapeHtml(cDestText)}</span>
+          </div>
+        `;
+        return;
+      }
       if (isRdpu) {
         if (p.action_type === 'buy') {
           const actualCost = p.total_idr + p.fee_idr;
@@ -3557,6 +4090,24 @@
             }
           }
         }
+        if (isBonds) {
+          if (p.action_type === 'buy') {
+            if (maxBondBuyIdr <= 0) {
+              ctx.showToast('Saldo Tersedia Bonds Rp 0 — tambah alokasi Bonds di Cashflow/Aset Awal');
+              return;
+            }
+            if ((p.total_idr + p.fee_idr) > maxBondBuyIdr) {
+              ctx.showToast(`Nominal beli (${ctx.formatRp(p.total_idr + p.fee_idr)}) melebihi Saldo Tersedia (${ctx.formatRp(maxBondBuyIdr)})`);
+              return;
+            }
+          } else if (p.action_type === 'sell') {
+            const activeH = getActiveBondHolding(p.ticker);
+            if (!isEdit && (!activeH || activeH.costIdr <= 0)) {
+              ctx.showToast(`Belum ada posisi aktif ${p.ticker} untuk dijual`);
+              return;
+            }
+          }
+        }
         if (isBtc) {
           if (p.price_per_unit <= 0) {
             ctx.showToast('Masukkan harga BTC (Rp) yang valid');
@@ -3807,6 +4358,20 @@
             ctx.showToast((res && res.error) || 'Gagal mengeksekusi SIP RDPU');
           }
         });
+      } else if (action === 'edit-bond-purchase') {
+        const ticker = String(target.dataset.ticker || '').trim().toUpperCase();
+        const store = global.AssetJournalStore;
+        const txs = store.getTransactionsForAsset('Bonds')
+          .filter((t) => t.action_type === 'buy' && String(t.ticker || '').trim().toUpperCase() === ticker);
+        if (txs.length === 1) {
+          openTransactionModal(txs[0]);
+        } else {
+          uiState.subTab = 'journal';
+          render();
+          ctx.showToast(`Pilih transaksi beli ${ticker || 'Bonds'} yang ingin diedit`);
+        }
+      } else if (action === 'edit-bond-price') {
+        openBondPricePctModal(target.dataset.ticker);
       }
     });
   }
