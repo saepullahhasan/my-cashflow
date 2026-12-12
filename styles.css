@@ -5037,3 +5037,89 @@ button, input, select {
   color: #64748B;
 }
 
+/* Saham ID Company Subtitle & IDX Ticker Autocomplete */
+.ad-holding-company {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink-tertiary);
+  line-height: 1.25;
+  max-width: 195px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ad-ac-wrap {
+  position: relative;
+  width: 100%;
+}
+
+.ad-ac-dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 40;
+  background: #FFFFFF;
+  border: 1px solid #BFDBFE;
+  border-radius: 12px;
+  box-shadow: 0 12px 28px -6px rgba(15, 23, 42, 0.18), 0 4px 10px rgba(37, 99, 235, 0.08);
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 4px;
+}
+
+.ad-ac-item {
+  width: 100%;
+  border: none;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.12s ease;
+}
+
+.ad-ac-item:hover,
+.ad-ac-item:focus-visible {
+  background: #EFF6FF;
+  outline: none;
+}
+
+.ad-ac-code {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--blue-primary);
+  background: #EFF6FF;
+  border: 1px solid #DBEAFE;
+  border-radius: 6px;
+  padding: 2px 6px;
+  flex-shrink: 0;
+  letter-spacing: 0.02em;
+}
+
+.ad-ac-name {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-primary);
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ad-ac-tag {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #047857;
+  background: #ECFDF5;
+  border-radius: 999px;
+  padding: 2px 7px;
+  flex-shrink: 0;
+}
+
+

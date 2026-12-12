@@ -148,7 +148,130 @@
   const SUPPORTED_ASSET_NAMES = Object.keys(ASSET_CONFIGS);
   const BTC_PRICE_STORAGE_KEY = 'my_cashflow_btc_price_v1';
   const BTC_PRICE_TTL_MS = 2 * 60 * 1000;
+  const IDX_PRICES_STORAGE_KEY = 'my_cashflow_idx_prices_v1';
+  const IDX_PRICE_TTL_MS = 2 * 60 * 1000;
   const SELL_TO_CASH_TAG = '[SISA_KAS]';
+
+  // 100 Emiten IDX Paling Populer (Kompas100 / IDX80 + Saham Ritel Populer)
+  const IDX_POPULAR_STOCKS = [
+    // Perbankan & Keuangan
+    { code: 'BBCA', name: 'Bank Central Asia Tbk' },
+    { code: 'BBRI', name: 'Bank Rakyat Indonesia (Persero) Tbk' },
+    { code: 'BMRI', name: 'Bank Mandiri (Persero) Tbk' },
+    { code: 'BBNI', name: 'Bank Negara Indonesia (Persero) Tbk' },
+    { code: 'BRIS', name: 'Bank Syariah Indonesia Tbk' },
+    { code: 'BBTN', name: 'Bank Tabungan Negara (Persero) Tbk' },
+    { code: 'BNGA', name: 'Bank CIMB Niaga Tbk' },
+    { code: 'BDMN', name: 'Bank Danamon Indonesia Tbk' },
+    { code: 'NISP', name: 'Bank OCBC NISP Tbk' },
+    { code: 'PNBN', name: 'Bank Pan Indonesia Tbk' },
+    { code: 'ARTO', name: 'Bank Jago Tbk' },
+    { code: 'BBYB', name: 'Bank Neo Commerce Tbk' },
+    { code: 'BFIN', name: 'BFI Finance Indonesia Tbk' },
+    { code: 'BTPS', name: 'Bank BTPN Syariah Tbk' },
+    { code: 'BJBR', name: 'Bank Pembangunan Daerah Jawa Barat & Banten Tbk' },
+    { code: 'BJTM', name: 'Bank Pembangunan Daerah Jawa Timur Tbk' },
+    { code: 'MEGA', name: 'Bank Mega Tbk' },
+    { code: 'PNLF', name: 'Panin Financial Tbk' },
+    { code: 'SRTG', name: 'Saratoga Investama Sedaya Tbk' },
+    // Energi, Batubara, Migas & EBT
+    { code: 'ADRO', name: 'Alamtri Resources Indonesia Tbk' },
+    { code: 'AADI', name: 'Adaro Andalan Indonesia Tbk' },
+    { code: 'ADMR', name: 'Adaro Minerals Indonesia Tbk' },
+    { code: 'PTBA', name: 'Bukit Asam Tbk' },
+    { code: 'ITMG', name: 'Indo Tambangraya Megah Tbk' },
+    { code: 'HRUM', name: 'Harum Energy Tbk' },
+    { code: 'INDY', name: 'Indika Energy Tbk' },
+    { code: 'BUMI', name: 'Bumi Resources Tbk' },
+    { code: 'BYAN', name: 'Bayan Resources Tbk' },
+    { code: 'MEDC', name: 'Medco Energi Internasional Tbk' },
+    { code: 'PGAS', name: 'Perusahaan Gas Negara Tbk' },
+    { code: 'AKRA', name: 'AKR Corporindo Tbk' },
+    { code: 'ELSA', name: 'Elnusa Tbk' },
+    { code: 'RAJA', name: 'Rukun Raharja Tbk' },
+    { code: 'ENRG', name: 'Energi Mega Persada Tbk' },
+    { code: 'CUAN', name: 'Petrindo Jaya Kreasi Tbk' },
+    { code: 'PTRO', name: 'Petrosea Tbk' },
+    { code: 'DOID', name: 'Delta Dunia Makmur Tbk' },
+    { code: 'ABMM', name: 'ABM Investama Tbk' },
+    { code: 'BREN', name: 'Barito Renewables Energy Tbk' },
+    { code: 'PGEO', name: 'Pertamina Geothermal Energy Tbk' },
+    // Tambang Logam & Mineral
+    { code: 'ANTM', name: 'Aneka Tambang Tbk' },
+    { code: 'AMMN', name: 'Amman Mineral Internasional Tbk' },
+    { code: 'INCO', name: 'Vale Indonesia Tbk' },
+    { code: 'MDKA', name: 'Merdeka Copper Gold Tbk' },
+    { code: 'MBMA', name: 'Merdeka Battery Materials Tbk' },
+    { code: 'NCKL', name: 'Trimegah Bangun Persada Tbk' },
+    { code: 'TINS', name: 'Timah Tbk' },
+    { code: 'BRMS', name: 'Bumi Resources Minerals Tbk' },
+    { code: 'PSAB', name: 'J Resources Asia Pasifik Tbk' },
+    // Telekomunikasi, Menara & Teknologi
+    { code: 'TLKM', name: 'Telkom Indonesia (Persero) Tbk' },
+    { code: 'ISAT', name: 'Indosat Tbk' },
+    { code: 'EXCL', name: 'XL Axiata Tbk' },
+    { code: 'TOWR', name: 'Sarana Menara Nusantara Tbk' },
+    { code: 'TBIG', name: 'Tower Bersama Infrastructure Tbk' },
+    { code: 'MTEL', name: 'Dayamitra Telekomunikasi Tbk' },
+    { code: 'GOTO', name: 'GoTo Gojek Tokopedia Tbk' },
+    { code: 'BUKA', name: 'Bukalapak.com Tbk' },
+    { code: 'EMTK', name: 'Elang Mahkota Teknologi Tbk' },
+    { code: 'SCMA', name: 'Surya Citra Media Tbk' },
+    { code: 'DCII', name: 'DCI Indonesia Tbk' },
+    { code: 'WIFI', name: 'Solusi Sinergi Digital Tbk' },
+    // Konsumer, Ritel & Kesehatan
+    { code: 'INDF', name: 'Indofood Sukses Makmur Tbk' },
+    { code: 'ICBP', name: 'Indofood CBP Sukses Makmur Tbk' },
+    { code: 'UNVR', name: 'Unilever Indonesia Tbk' },
+    { code: 'MYOR', name: 'Mayora Indah Tbk' },
+    { code: 'KLBF', name: 'Kalbe Farma Tbk' },
+    { code: 'SIDO', name: 'Industri Jamu dan Farmasi Sido Muncul Tbk' },
+    { code: 'AMRT', name: 'Sumber Alfaria Trijaya Tbk' },
+    { code: 'MIDI', name: 'Midi Utama Indonesia Tbk' },
+    { code: 'ACES', name: 'Aspirasi Hidup Indonesia Tbk' },
+    { code: 'MAPI', name: 'Mitra Adiperkasa Tbk' },
+    { code: 'MAPA', name: 'Map Aktif Adiperkasa Tbk' },
+    { code: 'ERAA', name: 'Erajaya Swasembada Tbk' },
+    { code: 'CPIN', name: 'Charoen Pokphand Indonesia Tbk' },
+    { code: 'JPFA', name: 'Japfa Comfeed Indonesia Tbk' },
+    { code: 'CMRY', name: 'Cisarua Mountain Dairy Tbk' },
+    { code: 'HMSP', name: 'H.M. Sampoerna Tbk' },
+    { code: 'GGRM', name: 'Gudang Garam Tbk' },
+    { code: 'ULTJ', name: 'Ultra Jaya Milk Industry & Trading Tbk' },
+    { code: 'HEAL', name: 'Medikaloka Hermina Tbk' },
+    { code: 'MIKA', name: 'Mitra Keluarga Karyasehat Tbk' },
+    { code: 'SILO', name: 'Siloam International Hospitals Tbk' },
+    // Industri, Infrastruktur, Petrokimia & Otomotif
+    { code: 'ASII', name: 'Astra International Tbk' },
+    { code: 'UNTR', name: 'United Tractors Tbk' },
+    { code: 'AUTO', name: 'Astra Otoparts Tbk' },
+    { code: 'DRMA', name: 'Dharma Polimetal Tbk' },
+    { code: 'BRPT', name: 'Barito Pacific Tbk' },
+    { code: 'TPIA', name: 'Chandra Asri Pacific Tbk' },
+    { code: 'ESSA', name: 'ESSA Industries Indonesia Tbk' },
+    { code: 'JSMR', name: 'Jasa Marga (Persero) Tbk' },
+    { code: 'SMGR', name: 'Semen Indonesia (Persero) Tbk' },
+    { code: 'INTP', name: 'Indocement Tunggal Prakarsa Tbk' },
+    { code: 'INKP', name: 'Indah Kiat Pulp & Paper Tbk' },
+    { code: 'TKIM', name: 'Pabrik Kertas Tjiwi Kimia Tbk' },
+    { code: 'AVIA', name: 'Avia Avian Tbk' },
+    // Properti & Perkebunan
+    { code: 'BSDE', name: 'Bumi Serpong Damai Tbk' },
+    { code: 'CTRA', name: 'Ciputra Development Tbk' },
+    { code: 'PWON', name: 'Pakuwon Jati Tbk' },
+    { code: 'SMRA', name: 'Summarecon Agung Tbk' },
+    { code: 'PANI', name: 'Pantai Indah Kapuk Dua Tbk' },
+    { code: 'AALI', name: 'Astra Agro Lestari Tbk' },
+    { code: 'LSIP', name: 'PP London Sumatra Indonesia Tbk' },
+    { code: 'TAPG', name: 'Triputra Agro Persada Tbk' }
+  ];
+
+  const IDX_STOCK_MAP = new Map(IDX_POPULAR_STOCKS.map((s) => [s.code, s.name]));
+
+  function getIdxStockName(ticker) {
+    const key = String(ticker || '').trim().toUpperCase();
+    return IDX_STOCK_MAP.get(key) || '';
+  }
 
   // Internal runtime state
   let entries = [];
@@ -159,12 +282,21 @@
   let remotePullTimer = null;
   let syncBusy = false;
   let btcRefreshTimer = null;
+  let idxRefreshTimer = null;
 
   const btcMarket = {
     priceIdr: null,
     updatedAt: null,
     source: null,
     loading: false,
+    error: null
+  };
+
+  const idxMarket = {
+    prices: {}, // { BBCA: { priceIdr, updatedAt, source } }
+    loading: false,
+    updatedAt: null,
+    source: null,
     error: null
   };
 
@@ -309,6 +441,192 @@
 
   function getBtcMarketState() {
     return { ...btcMarket };
+  }
+
+  // --------------------------------------------------------------------------
+  // IDX Live Market Prices (Saham ID — Yahoo Finance .JK with CORS fallbacks)
+  // --------------------------------------------------------------------------
+
+  function loadIdxPriceCache() {
+    try {
+      const raw = localStorage.getItem(IDX_PRICES_STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        const prices = parsed.prices && typeof parsed.prices === 'object' ? parsed.prices : {};
+        Object.keys(prices).forEach((code) => {
+          const item = prices[code];
+          if (item && typeof item.priceIdr === 'number' && item.priceIdr > 0) {
+            idxMarket.prices[code.toUpperCase()] = {
+              priceIdr: Math.round(item.priceIdr),
+              updatedAt: item.updatedAt || null,
+              source: item.source || 'Yahoo Finance'
+            };
+          }
+        });
+        idxMarket.updatedAt = parsed.updatedAt || null;
+        idxMarket.source = parsed.source || null;
+      }
+    } catch (err) {}
+  }
+
+  function saveIdxPriceCache() {
+    try {
+      localStorage.setItem(IDX_PRICES_STORAGE_KEY, JSON.stringify({
+        prices: idxMarket.prices,
+        updatedAt: idxMarket.updatedAt,
+        source: idxMarket.source
+      }));
+    } catch (err) {}
+  }
+
+  function getIdxLivePrice(ticker) {
+    const code = String(ticker || '').trim().toUpperCase().replace(/\.JK$/i, '');
+    const entry = idxMarket.prices[code];
+    return entry && typeof entry.priceIdr === 'number' && entry.priceIdr > 0 ? entry.priceIdr : null;
+  }
+
+  function getIdxMarketState() {
+    return {
+      prices: { ...idxMarket.prices },
+      loading: idxMarket.loading,
+      updatedAt: idxMarket.updatedAt,
+      source: idxMarket.source,
+      error: idxMarket.error
+    };
+  }
+
+  function extractYahooChartPrice(data) {
+    const res = data && data.chart && Array.isArray(data.chart.result) ? data.chart.result[0] : null;
+    if (!res || !res.meta) return null;
+    const candidates = [
+      res.meta.regularMarketPrice,
+      res.meta.chartPreviousClose,
+      res.meta.previousClose
+    ];
+    for (const c of candidates) {
+      const n = Number(c);
+      if (isFinite(n) && n > 0) return Math.round(n);
+    }
+    return null;
+  }
+
+  async function fetchIdxStockPrice(ticker, force = false) {
+    const code = String(ticker || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!code || code.length < 2) return null;
+
+    const cached = idxMarket.prices[code];
+    if (!force && cached && cached.priceIdr > 0 && cached.updatedAt) {
+      const age = Date.now() - new Date(cached.updatedAt).getTime();
+      if (isFinite(age) && age < IDX_PRICE_TTL_MS) return cached.priceIdr;
+    }
+    if (!isOnline()) return cached ? cached.priceIdr : null;
+
+    const yahooUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(code + '.JK')}?interval=1d&range=1d`;
+    const providers = [
+      {
+        name: 'Yahoo Finance',
+        load: async () => {
+          const d = await fetchJsonTimeout(`https://api.allorigins.win/raw?url=${encodeURIComponent(yahooUrl)}`, 8000);
+          return extractYahooChartPrice(d);
+        }
+      },
+      {
+        name: 'Yahoo Finance',
+        load: async () => {
+          const d = await fetchJsonTimeout(`https://corsproxy.io/?${encodeURIComponent(yahooUrl)}`, 8000);
+          return extractYahooChartPrice(d);
+        }
+      },
+      {
+        name: 'Yahoo Finance',
+        load: async () => {
+          const d = await fetchJsonTimeout(yahooUrl, 7000);
+          return extractYahooChartPrice(d);
+        }
+      }
+    ];
+
+    for (const p of providers) {
+      try {
+        const price = await p.load();
+        if (price && isFinite(price) && price > 0) {
+          const nowIso = new Date().toISOString();
+          idxMarket.prices[code] = { priceIdr: Math.round(price), updatedAt: nowIso, source: p.name };
+          idxMarket.updatedAt = nowIso;
+          idxMarket.source = p.name;
+          idxMarket.error = null;
+          saveIdxPriceCache();
+          return Math.round(price);
+        }
+      } catch (err) {
+        // try next fallback provider
+      }
+    }
+
+    return cached ? cached.priceIdr : null;
+  }
+
+  function getActiveSahamTickers() {
+    const txs = getTransactionsForAsset('Saham ID');
+    if (!txs.length) return [];
+    const qtyMap = new Map();
+    [...txs].reverse().forEach((tx) => {
+      const code = normalizeTicker('Saham ID', tx.ticker).toUpperCase();
+      if (!code) return;
+      const cur = qtyMap.get(code) || 0;
+      if (tx.action_type === 'buy') qtyMap.set(code, cur + (Number(tx.quantity) || 0));
+      else if (tx.action_type === 'sell') qtyMap.set(code, Math.max(0, cur - (Number(tx.quantity) || 0)));
+    });
+    const list = [];
+    qtyMap.forEach((q, code) => {
+      if (q > 1e-10) list.push(code);
+    });
+    return list;
+  }
+
+  async function fetchIdxPricesForAsset(force = false) {
+    const tickers = getActiveSahamTickers();
+    if (!tickers.length) return { updated: 0, total: 0 };
+    if (idxMarket.loading) return { updated: 0, total: tickers.length };
+    if (!isOnline()) {
+      idxMarket.error = 'Offline';
+      return { updated: 0, total: tickers.length };
+    }
+
+    idxMarket.loading = true;
+    idxMarket.error = null;
+    hooks.onMarketPriceChange();
+
+    let updated = 0;
+    try {
+      const results = await Promise.allSettled(
+        tickers.map((code) => fetchIdxStockPrice(code, force))
+      );
+      results.forEach((r) => {
+        if (r.status === 'fulfilled' && r.value && r.value > 0) updated += 1;
+      });
+    } finally {
+      idxMarket.loading = false;
+      if (updated === 0) {
+        idxMarket.error = 'Gagal memuat harga pasar IDX';
+      } else {
+        idxMarket.error = null;
+      }
+      hooks.onMarketPriceChange();
+    }
+
+    return { updated, total: tickers.length };
+  }
+
+  function startIdxAutoRefresh() {
+    if (idxRefreshTimer || typeof setInterval === 'undefined') return;
+    idxRefreshTimer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (isOnline() && getActiveSahamTickers().length > 0) {
+        fetchIdxPricesForAsset(false);
+      }
+    }, IDX_PRICE_TTL_MS);
   }
 
   // --------------------------------------------------------------------------
@@ -848,6 +1166,7 @@
   function computeAssetPortfolio(assetName, liveUsdRate, opts = {}) {
     const cfg = getAssetConfig(assetName);
     const isBtc = cfg.name === 'BTC';
+    const isSahamId = cfg.group === 'saham_id';
     const txNewestFirst = getTransactionsForAsset(cfg.name);
     // Replay chronologically (oldest first) for accurate average cost & realized P/L
     const txChrono = [...txNewestFirst].reverse();
@@ -908,7 +1227,7 @@
         }
       } else if (tx.action_type === 'sell') {
         const netProceedsIdr = Math.max(0, toNum(tx.total_idr, 0) - toNum(tx.fee_idr, 0));
-        if (isBtc && isSellToCash(tx)) {
+        if ((isBtc || isSahamId) && isSellToCash(tx)) {
           withdrawnToCashIdr += netProceedsIdr;
         }
         if (cfg.subGroup === 'idr_fund') {
@@ -966,6 +1285,7 @@
     let totalModalIdr = 0;
     let totalEquityIdr = 0;
     let totalEquityUsd = 0;
+    let anyIdxLivePrice = false;
 
     holdingsMap.forEach((h) => {
       const isActive = cfg.subGroup === 'idr_fund' ? h.costIdr > 0 : h.qty > 1e-10;
@@ -977,11 +1297,20 @@
       let marketValueIdr = 0;
       let marketValueUsd = null;
       let hasManualPrice = manualVal !== null;
+      let hasLivePrice = false;
 
       if (cfg.group === 'saham_id') {
         const shares = h.qty * 100;
         avgPrice = shares > 0 ? h.costIdr / shares : 0;
-        currentPrice = hasManualPrice ? manualVal : avgPrice;
+        const liveIdx = getIdxLivePrice(h.ticker);
+        if (liveIdx !== null) {
+          currentPrice = liveIdx;
+          hasLivePrice = true;
+          hasManualPrice = false;
+          anyIdxLivePrice = true;
+        } else {
+          currentPrice = hasManualPrice ? manualVal : avgPrice;
+        }
         marketValueIdr = shares * currentPrice;
       } else if (cfg.group === 'us_equity') {
         avgPrice = h.qty > 0 ? h.costNative / h.qty : 0;
@@ -992,6 +1321,7 @@
         avgPrice = h.qty > 0 ? h.costIdr / h.qty : 0;
         if (isBtc) {
           currentPrice = btcLivePrice !== null ? btcLivePrice : avgPrice;
+          hasLivePrice = btcLivePrice !== null;
           hasManualPrice = false;
         } else {
           currentPrice = hasManualPrice ? manualVal : avgPrice;
@@ -1023,6 +1353,7 @@
         costNative: h.costNative,
         avgPrice,
         currentPrice,
+        hasLivePrice,
         hasManualPrice,
         marketValueIdr: Math.round(marketValueIdr),
         marketValueUsd,
@@ -1044,7 +1375,8 @@
     const allocatedIdr = typeof opts.allocatedIdr === 'number' && isFinite(opts.allocatedIdr)
       ? Math.round(opts.allocatedIdr)
       : Math.round(toNum(hooks.getAssetAllocation(cfg.name), 0));
-    const rawAvailableBalanceIdr = Math.round(allocatedIdr - totalModalIdr + totalRealizedPlIdr - withdrawnToCashIdr);
+    const rdnDividendBonus = isSahamId ? totalDividendIdr : 0;
+    const rawAvailableBalanceIdr = Math.round(allocatedIdr - totalModalIdr + totalRealizedPlIdr + rdnDividendBonus - withdrawnToCashIdr);
     const availableBalanceIdr = Math.max(0, rawAvailableBalanceIdr);
     const totalCombinedValueIdr = Math.round(availableBalanceIdr + totalEquityIdr);
 
@@ -1067,8 +1399,9 @@
       dividendIdr: Math.round(totalDividendIdr),
       totalRealizedAndDivIdr,
       effectiveUsdRate,
-      livePriceUsed: btcLivePrice !== null,
+      livePriceUsed: isBtc ? (btcLivePrice !== null) : (isSahamId ? anyIdxLivePrice : false),
       btcMarket: isBtc ? getBtcMarketState() : null,
+      idxMarket: isSahamId ? getIdxMarketState() : null,
       buyTxCount: buyTransactions.length,
       singleBuyTx: buyTransactions.length === 1 ? buyTransactions[0] : null,
       holdings: activeHoldings,
@@ -1085,12 +1418,16 @@
     loadLocal();
     loadBtcPriceCache();
     startBtcAutoRefresh();
+    loadIdxPriceCache();
+    startIdxAutoRefresh();
   }
 
   // Export clean public API
   global.AssetJournalStore = {
     ASSET_CONFIGS,
     SUPPORTED_ASSET_NAMES,
+    IDX_POPULAR_STOCKS,
+    getIdxStockName,
     init,
     getAssetConfig,
     isSupportedAssetName,
@@ -1100,6 +1437,10 @@
     attachSellDestinationTag,
     fetchBtcIdrPrice,
     getBtcMarketState,
+    fetchIdxStockPrice,
+    fetchIdxPricesForAsset,
+    getIdxLivePrice,
+    getIdxMarketState,
     getTransactionsForAsset,
     getAllEntries: () => [...entries],
     createTransaction,

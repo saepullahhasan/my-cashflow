@@ -1247,6 +1247,32 @@
       }
     }
 
+    // Sync Saham ID realtime valuation (Saldo Tersedia RDN + Nilai Pasar Saham Aktif) & Sisa Kas transfer
+    const sahamEntry = byInstrument.get('Saham ID');
+    if (sahamEntry && window.AssetJournalStore) {
+      const sahamData = window.AssetJournalStore.computeAssetPortfolio('Saham ID', state.fx.rate, {
+        allocatedIdr: sahamEntry.amount
+      });
+      if (sahamData.transactions.length > 0) {
+        const sahamAllocated = sahamEntry.amount;
+        const sahamDisplayValue = sahamData.totalCombinedValueIdr;
+        const sahamDelta = sahamDisplayValue - sahamAllocated;
+        const sahamAllocBase = (sahamData.totalModalIdr || 0) + (sahamData.availableBalanceIdr || 0);
+        const sahamAllocPlPct = sahamAllocBase > 0 ? (sahamData.unrealizedPlIdr || 0) / sahamAllocBase : 0;
+        sahamEntry.amount = sahamDisplayValue;
+        sahamEntry.btcLiveMeta = {
+          hasActivePosition: sahamData.holdings.length > 0,
+          unrealizedPlPct: sahamAllocPlPct,
+          unrealizedPlIdr: sahamData.unrealizedPlIdr,
+          livePriceUsed: sahamData.livePriceUsed
+        };
+        if (sahamData.withdrawnToCashIdr > 0) {
+          totalCashWithInitial += sahamData.withdrawnToCashIdr;
+        }
+        cumulative += (sahamDelta + sahamData.withdrawnToCashIdr);
+      }
+    }
+
     const instruments = Array.from(byInstrument.values())
       .filter((inst) => inst.amount > 0 || (inst.btcLiveMeta && inst.btcLiveMeta.hasActivePosition));
 
@@ -4881,6 +4907,9 @@
       if (window.AssetJournalStore && window.AssetJournalStore.fetchBtcIdrPrice) {
         window.AssetJournalStore.fetchBtcIdrPrice(false);
       }
+      if (window.AssetJournalStore && window.AssetJournalStore.fetchIdxPricesForAsset) {
+        window.AssetJournalStore.fetchIdxPricesForAsset(false);
+      }
       if (state.auth.user) {
         if (pendingCloudSync) {
           pushStateToCloud({ toast: 'Kembali online — data tersinkron ke cloud' });
@@ -4994,6 +5023,9 @@
     fetchUsdToIdr(false);
     if (window.AssetJournalStore && window.AssetJournalStore.fetchBtcIdrPrice) {
       window.AssetJournalStore.fetchBtcIdrPrice(false);
+    }
+    if (window.AssetJournalStore && window.AssetJournalStore.fetchIdxPricesForAsset) {
+      window.AssetJournalStore.fetchIdxPricesForAsset(false);
     }
     initSupabaseAuth();
     registerSW();
