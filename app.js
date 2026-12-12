@@ -4872,6 +4872,7 @@
         lastResizeW = window.innerWidth;
         if (state.activeTab === 'overview') renderOverview();
         else if (state.activeTab === 'analytics') renderAnalytics();
+        else if (state.activeTab === 'asset-detail' && window.AssetDetailUI) window.AssetDetailUI.render();
       }, 160);
     });
 

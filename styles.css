@@ -961,6 +961,10 @@ button, input, select {
   fill: rgba(16, 185, 129, 0.045);
 }
 
+.chart-hit.chart-hit-danger:hover {
+  fill: rgba(239, 68, 68, 0.045);
+}
+
 /* ==========================================================================
    Compounding Asset Simulation Card (CAGR)
    ========================================================================== */
@@ -4058,82 +4062,187 @@ button, input, select {
   color: var(--blue-primary);
 }
 
-.ad-comp-bars {
-  display: flex;
-  flex-direction: column;
-  gap: 11px;
-}
-
-.ad-comp-row {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.ad-comp-meta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+.ad-line-legend {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
-  font-size: 12px;
 }
 
-.ad-comp-label {
+.ad-line-legend-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: linear-gradient(180deg, #F8FAFF 0%, #F1F6FE 100%);
+  border: 1px solid #DBEAFE;
+  min-width: 0;
+}
+
+.ad-legend-key {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  font-size: 11px;
   font-weight: 600;
   color: var(--ink-secondary);
 }
 
-.ad-comp-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
+.ad-legend-line-solid {
+  width: 14px;
+  height: 2.5px;
+  border-radius: 999px;
+  display: inline-block;
+  flex-shrink: 0;
 }
 
-.ad-comp-dot.is-modal {
-  background: #93C5FD;
-}
-
-.ad-comp-dot.is-equity {
+.ad-legend-line-solid.is-blue {
   background: #2563EB;
 }
 
-.ad-comp-dot.is-loss {
-  background: #DC2626;
+.ad-legend-line-solid.is-profit {
+  background: #10B981;
 }
 
-.ad-comp-val {
+.ad-legend-line-solid.is-loss {
+  background: #EF4444;
+}
+
+.ad-legend-val {
+  font-size: 13px;
   font-weight: 800;
   color: var(--ink-primary);
-}
-
-.ad-comp-track {
-  width: 100%;
-  height: 12px;
-  border-radius: var(--radius-full);
-  background: #EFF6FF;
+  white-space: nowrap;
   overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.ad-comp-fill {
-  height: 100%;
-  border-radius: var(--radius-full);
-  min-width: 6px;
-  transition: width 0.3s ease;
+.ad-legend-val.is-profit {
+  color: #059669;
 }
 
-.ad-comp-fill.is-modal {
-  background: linear-gradient(90deg, #93C5FD 0%, #60A5FA 100%);
+.ad-legend-val.is-loss {
+  color: #DC2626;
 }
 
-.ad-comp-fill.is-equity {
-  background: linear-gradient(90deg, #2563EB 0%, #0EA5E9 100%);
+.ad-legend-val.is-blue {
+  color: var(--blue-primary);
 }
 
-.ad-comp-fill.is-loss {
-  background: linear-gradient(90deg, #DC2626 0%, #F87171 100%);
+.ad-chart-stage {
+  position: relative;
+  width: 100%;
+}
+
+.ad-chart-tooltip-host {
+  position: absolute;
+  inset: 0 0 auto 0;
+  pointer-events: none;
+  z-index: 6;
+}
+
+.ad-chart-tooltip {
+  position: absolute;
+  top: 4px;
+  min-width: 176px;
+  max-width: min(230px, calc(100% - 8px));
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid #DBEAFE;
+  border-radius: 11px;
+  padding: 8px 10px;
+  box-shadow: 0 10px 24px -6px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(37, 99, 235, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11.5px;
+  transition: left 0.08s ease-out;
+}
+
+.ad-chart-tooltip.is-center {
+  transform: translateX(-50%);
+}
+
+.ad-chart-tooltip.is-left {
+  transform: translateX(-8%);
+}
+
+.ad-chart-tooltip.is-right {
+  transform: translateX(-92%);
+}
+
+.ad-tt-date {
+  font-size: 11px;
+  font-weight: 800;
+  color: #0F172A;
+  padding-bottom: 3px;
+  border-bottom: 1px solid #EEF2F7;
+  letter-spacing: -0.01em;
+}
+
+.ad-tt-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ad-tt-row.is-pl {
+  padding-top: 3px;
+  border-top: 1px dashed #E2E8F0;
+}
+
+.ad-tt-lbl {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #64748B;
+  font-weight: 500;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.ad-tt-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.ad-tt-dot.is-modal {
+  background: #60A5FA;
+}
+
+.ad-tt-dot.is-profit {
+  background: #10B981;
+}
+
+.ad-tt-dot.is-loss {
+  background: #EF4444;
+}
+
+.ad-tt-dot.is-blue {
+  background: #2563EB;
+}
+
+.ad-tt-val {
+  font-weight: 700;
+  color: #0F172A;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.ad-tt-val.is-pos {
+  color: #059669;
+}
+
+.ad-tt-val.is-neg {
+  color: #DC2626;
+}
+
+.ad-tt-val.is-flat {
+  color: var(--blue-primary);
 }
 
 .ad-chart-empty {
