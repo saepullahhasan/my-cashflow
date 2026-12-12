@@ -150,7 +150,189 @@
   const BTC_PRICE_TTL_MS = 2 * 60 * 1000;
   const IDX_PRICES_STORAGE_KEY = 'my_cashflow_idx_prices_v1';
   const IDX_PRICE_TTL_MS = 2 * 60 * 1000;
+  const US_PRICES_STORAGE_KEY = 'my_cashflow_us_prices_v1';
+  const US_PRICE_TTL_MS = 2 * 60 * 1000;
   const SELL_TO_CASH_TAG = '[SISA_KAS]';
+
+  // 48 US ETF Paling Populer (S&P 500, Nasdaq, Dividend, Syariah, Sektor, Obligasi, Komoditas & Kripto)
+  const US_POPULAR_ETFS = [
+    // Broad Market & S&P 500
+    { code: 'VOO', name: 'Vanguard S&P 500 ETF' },
+    { code: 'SPY', name: 'SPDR S&P 500 ETF Trust' },
+    { code: 'IVV', name: 'iShares Core S&P 500 ETF' },
+    { code: 'SPLG', name: 'SPDR Portfolio S&P 500 ETF' },
+    { code: 'VTI', name: 'Vanguard Total Stock Market ETF' },
+    { code: 'VT', name: 'Vanguard Total World Stock ETF' },
+    { code: 'DIA', name: 'SPDR Dow Jones Industrial Average ETF' },
+    { code: 'IWM', name: 'iShares Russell 2000 ETF' },
+    // Nasdaq, Tech & Semiconductor
+    { code: 'QQQ', name: 'Invesco QQQ Trust (Nasdaq-100)' },
+    { code: 'QQQM', name: 'Invesco NASDAQ 100 ETF' },
+    { code: 'VGT', name: 'Vanguard Information Technology ETF' },
+    { code: 'XLK', name: 'Technology Select Sector SPDR Fund' },
+    { code: 'SMH', name: 'VanEck Semiconductor ETF' },
+    { code: 'SOXX', name: 'iShares Semiconductor ETF' },
+    { code: 'ARKK', name: 'ARK Innovation ETF' },
+    { code: 'VUG', name: 'Vanguard Growth ETF' },
+    { code: 'SCHG', name: 'Schwab U.S. Large-Cap Growth ETF' },
+    // Dividend & Income
+    { code: 'SCHD', name: 'Schwab U.S. Dividend Equity ETF' },
+    { code: 'VIG', name: 'Vanguard Dividend Appreciation ETF' },
+    { code: 'VYM', name: 'Vanguard High Dividend Yield ETF' },
+    { code: 'DGRO', name: 'iShares Core Dividend Growth ETF' },
+    { code: 'JEPI', name: 'JPMorgan Equity Premium Income ETF' },
+    { code: 'JEPQ', name: 'JPMorgan Nasdaq Equity Premium Income ETF' },
+    { code: 'VTV', name: 'Vanguard Value ETF' },
+    // Syariah / Halal US ETF
+    { code: 'SPUS', name: 'SP Funds S&P 500 Sharia Industry Exclusions ETF' },
+    { code: 'HLAL', name: 'Wahed FTSE USA Shariah ETF' },
+    { code: 'UMMA', name: 'Wahed Dow Jones Islamic World ETF' },
+    { code: 'SPRE', name: 'SP Funds S&P Global REIT Sharia ETF' },
+    // Sektor AS & REIT
+    { code: 'XLF', name: 'Financial Select Sector SPDR Fund' },
+    { code: 'XLE', name: 'Energy Select Sector SPDR Fund' },
+    { code: 'XLV', name: 'Health Care Select Sector SPDR Fund' },
+    { code: 'XLI', name: 'Industrial Select Sector SPDR Fund' },
+    { code: 'XLY', name: 'Consumer Discretionary Select Sector SPDR' },
+    { code: 'XLP', name: 'Consumer Staples Select Sector SPDR' },
+    { code: 'XLU', name: 'Utilities Select Sector SPDR Fund' },
+    { code: 'XLC', name: 'Communication Services Select Sector SPDR' },
+    { code: 'VNQ', name: 'Vanguard Real Estate ETF' },
+    // Internasional
+    { code: 'VXUS', name: 'Vanguard Total International Stock ETF' },
+    { code: 'VEA', name: 'Vanguard FTSE Developed Markets ETF' },
+    { code: 'VWO', name: 'Vanguard FTSE Emerging Markets ETF' },
+    { code: 'EEM', name: 'iShares MSCI Emerging Markets ETF' },
+    // Emas, Obligasi US Treasury & Bitcoin Spot
+    { code: 'GLD', name: 'SPDR Gold Shares ETF' },
+    { code: 'IAU', name: 'iShares Gold Trust ETF' },
+    { code: 'SLV', name: 'iShares Silver Trust ETF' },
+    { code: 'TLT', name: 'iShares 20+ Year Treasury Bond ETF' },
+    { code: 'BND', name: 'Vanguard Total Bond Market ETF' },
+    { code: 'SGOV', name: 'iShares 0-3 Month Treasury Bond ETF' },
+    { code: 'IBIT', name: 'iShares Bitcoin Trust ETF' }
+  ];
+
+  // 100 Saham US Paling Populer (Gabungan Nasdaq 100 & S&P 100)
+  const US_POPULAR_STOCKS = [
+    // Big Tech, AI & Semiconductor
+    { code: 'NVDA', name: 'NVIDIA Corporation' },
+    { code: 'AAPL', name: 'Apple Inc.' },
+    { code: 'MSFT', name: 'Microsoft Corporation' },
+    { code: 'GOOGL', name: 'Alphabet Inc. (Class A)' },
+    { code: 'GOOG', name: 'Alphabet Inc. (Class C)' },
+    { code: 'AMZN', name: 'Amazon.com Inc.' },
+    { code: 'META', name: 'Meta Platforms Inc.' },
+    { code: 'TSLA', name: 'Tesla Inc.' },
+    { code: 'AVGO', name: 'Broadcom Inc.' },
+    { code: 'AMD', name: 'Advanced Micro Devices Inc.' },
+    { code: 'TSM', name: 'Taiwan Semiconductor Mfg. (ADR)' },
+    { code: 'ORCL', name: 'Oracle Corporation' },
+    { code: 'PLTR', name: 'Palantir Technologies Inc.' },
+    { code: 'NFLX', name: 'Netflix Inc.' },
+    { code: 'CRM', name: 'Salesforce Inc.' },
+    { code: 'ADBE', name: 'Adobe Inc.' },
+    { code: 'CSCO', name: 'Cisco Systems Inc.' },
+    { code: 'QCOM', name: 'Qualcomm Inc.' },
+    { code: 'TXN', name: 'Texas Instruments Inc.' },
+    { code: 'INTU', name: 'Intuit Inc.' },
+    { code: 'AMAT', name: 'Applied Materials Inc.' },
+    { code: 'NOW', name: 'ServiceNow Inc.' },
+    { code: 'IBM', name: 'International Business Machines' },
+    { code: 'ACN', name: 'Accenture plc' },
+    { code: 'PANW', name: 'Palo Alto Networks Inc.' },
+    { code: 'CRWD', name: 'CrowdStrike Holdings Inc.' },
+    { code: 'SNPS', name: 'Synopsys Inc.' },
+    { code: 'CDNS', name: 'Cadence Design Systems Inc.' },
+    { code: 'KLAC', name: 'KLA Corporation' },
+    { code: 'LRCX', name: 'Lam Research Corporation' },
+    { code: 'MU', name: 'Micron Technology Inc.' },
+    { code: 'INTC', name: 'Intel Corporation' },
+    { code: 'ARM', name: 'Arm Holdings plc' },
+    { code: 'ANET', name: 'Arista Networks Inc.' },
+    { code: 'APP', name: 'AppLovin Corporation' },
+    { code: 'MSTR', name: 'Strategy Inc. (MicroStrategy)' },
+    { code: 'COIN', name: 'Coinbase Global Inc.' },
+    { code: 'SHOP', name: 'Shopify Inc.' },
+    { code: 'UBER', name: 'Uber Technologies Inc.' },
+    { code: 'ABNB', name: 'Airbnb Inc.' },
+    { code: 'SPOT', name: 'Spotify Technology S.A.' },
+    { code: 'SNOW', name: 'Snowflake Inc.' },
+    { code: 'NET', name: 'Cloudflare Inc.' },
+    { code: 'DDOG', name: 'Datadog Inc.' },
+    { code: 'MELI', name: 'MercadoLibre Inc.' },
+    { code: 'PYPL', name: 'PayPal Holdings Inc.' },
+    { code: 'HOOD', name: 'Robinhood Markets Inc.' },
+    // Keuangan & Pembayaran
+    { code: 'BRK.B', name: 'Berkshire Hathaway Inc. (Class B)' },
+    { code: 'JPM', name: 'JPMorgan Chase & Co.' },
+    { code: 'V', name: 'Visa Inc.' },
+    { code: 'MA', name: 'Mastercard Inc.' },
+    { code: 'BAC', name: 'Bank of America Corporation' },
+    { code: 'WFC', name: 'Wells Fargo & Company' },
+    { code: 'GS', name: 'Goldman Sachs Group Inc.' },
+    { code: 'MS', name: 'Morgan Stanley' },
+    { code: 'BLK', name: 'BlackRock Inc.' },
+    { code: 'AXP', name: 'American Express Company' },
+    { code: 'C', name: 'Citigroup Inc.' },
+    { code: 'SCHW', name: 'Charles Schwab Corporation' },
+    { code: 'SPGI', name: 'S&P Global Inc.' },
+    // Kesehatan & Farmasi
+    { code: 'LLY', name: 'Eli Lilly and Company' },
+    { code: 'UNH', name: 'UnitedHealth Group Inc.' },
+    { code: 'JNJ', name: 'Johnson & Johnson' },
+    { code: 'ABBV', name: 'AbbVie Inc.' },
+    { code: 'MRK', name: 'Merck & Co. Inc.' },
+    { code: 'TMO', name: 'Thermo Fisher Scientific Inc.' },
+    { code: 'ABT', name: 'Abbott Laboratories' },
+    { code: 'ISRG', name: 'Intuitive Surgical Inc.' },
+    { code: 'SYK', name: 'Stryker Corporation' },
+    { code: 'VRTX', name: 'Vertex Pharmaceuticals Inc.' },
+    { code: 'REGN', name: 'Regeneron Pharmaceuticals Inc.' },
+    { code: 'AMGN', name: 'Amgen Inc.' },
+    { code: 'GILD', name: 'Gilead Sciences Inc.' },
+    { code: 'PFE', name: 'Pfizer Inc.' },
+    // Konsumer, Ritel & Media
+    { code: 'WMT', name: 'Walmart Inc.' },
+    { code: 'COST', name: 'Costco Wholesale Corporation' },
+    { code: 'HD', name: 'The Home Depot Inc.' },
+    { code: 'PG', name: 'Procter & Gamble Company' },
+    { code: 'KO', name: 'The Coca-Cola Company' },
+    { code: 'PEP', name: 'PepsiCo Inc.' },
+    { code: 'MCD', name: 'McDonald\'s Corporation' },
+    { code: 'DIS', name: 'The Walt Disney Company' },
+    { code: 'PM', name: 'Philip Morris International' },
+    { code: 'BKNG', name: 'Booking Holdings Inc.' },
+    { code: 'LOW', name: 'Lowe\'s Companies Inc.' },
+    { code: 'SBUX', name: 'Starbucks Corporation' },
+    { code: 'NKE', name: 'NIKE Inc.' },
+    // Energi, Utilitas, Industri & Telekomunikasi
+    { code: 'XOM', name: 'Exxon Mobil Corporation' },
+    { code: 'CVX', name: 'Chevron Corporation' },
+    { code: 'CEG', name: 'Constellation Energy Corporation' },
+    { code: 'NEE', name: 'NextEra Energy Inc.' },
+    { code: 'GE', name: 'GE Aerospace' },
+    { code: 'CAT', name: 'Caterpillar Inc.' },
+    { code: 'HON', name: 'Honeywell International Inc.' },
+    { code: 'RTX', name: 'RTX Corporation' },
+    { code: 'LMT', name: 'Lockheed Martin Corporation' },
+    { code: 'BA', name: 'The Boeing Company' },
+    { code: 'UNP', name: 'Union Pacific Corporation' },
+    { code: 'LIN', name: 'Linde plc' },
+    { code: 'TMUS', name: 'T-Mobile US Inc.' }
+  ];
+
+  const US_ETF_MAP = new Map(US_POPULAR_ETFS.map((s) => [s.code, s.name]));
+  const US_STOCK_MAP = new Map(US_POPULAR_STOCKS.map((s) => [s.code, s.name]));
+
+  function getUsTickerName(assetName, ticker) {
+    const key = String(ticker || '').trim().toUpperCase();
+    if (!key) return '';
+    if (String(assetName || '').trim().toLowerCase() === 'us etf') {
+      return US_ETF_MAP.get(key) || US_STOCK_MAP.get(key) || '';
+    }
+    return US_STOCK_MAP.get(key) || US_ETF_MAP.get(key) || '';
+  }
 
   // 100 Emiten IDX Paling Populer (Kompas100 / IDX80 + Saham Ritel Populer)
   const IDX_POPULAR_STOCKS = [
@@ -283,6 +465,7 @@
   let syncBusy = false;
   let btcRefreshTimer = null;
   let idxRefreshTimer = null;
+  let usRefreshTimer = null;
 
   const btcMarket = {
     priceIdr: null,
@@ -294,6 +477,14 @@
 
   const idxMarket = {
     prices: {}, // { BBCA: { priceIdr, updatedAt, source } }
+    loading: false,
+    updatedAt: null,
+    source: null,
+    error: null
+  };
+
+  const usMarket = {
+    prices: {}, // { VOO: { priceUsd, updatedAt, source } }
     loading: false,
     updatedAt: null,
     source: null,
@@ -312,6 +503,10 @@
 
   function isSellToCash(tx) {
     return Boolean(tx && tx.action_type === 'sell' && String(tx.note || '').includes(SELL_TO_CASH_TAG));
+  }
+
+  function isToCash(tx) {
+    return Boolean(tx && (tx.action_type === 'sell' || tx.action_type === 'dividend') && String(tx.note || '').includes(SELL_TO_CASH_TAG));
   }
 
   function stripInternalTags(note) {
@@ -684,6 +879,266 @@
         fetchIdxPricesForAsset(false);
       }
     }, IDX_PRICE_TTL_MS);
+  }
+
+  // --------------------------------------------------------------------------
+  // US Live Market Prices (US ETF & US Stock — TradingView America Scanner + Yahoo Finance fallback)
+  // --------------------------------------------------------------------------
+
+  function loadUsPriceCache() {
+    try {
+      const raw = localStorage.getItem(US_PRICES_STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        const prices = parsed.prices && typeof parsed.prices === 'object' ? parsed.prices : {};
+        Object.keys(prices).forEach((code) => {
+          const item = prices[code];
+          if (item && typeof item.priceUsd === 'number' && item.priceUsd > 0) {
+            usMarket.prices[code.toUpperCase()] = {
+              priceUsd: Math.round(item.priceUsd * 10000) / 10000,
+              updatedAt: item.updatedAt || null,
+              source: item.source || 'TradingView US'
+            };
+          }
+        });
+        usMarket.updatedAt = parsed.updatedAt || null;
+        usMarket.source = parsed.source || null;
+      }
+    } catch (err) {}
+  }
+
+  function saveUsPriceCache() {
+    try {
+      localStorage.setItem(US_PRICES_STORAGE_KEY, JSON.stringify({
+        prices: usMarket.prices,
+        updatedAt: usMarket.updatedAt,
+        source: usMarket.source
+      }));
+    } catch (err) {}
+  }
+
+  function cleanUsTickerCode(ticker) {
+    return String(ticker || '').trim().toUpperCase().replace(/[^A-Z0-9.-]/g, '').slice(0, 10);
+  }
+
+  function getUsLivePrice(ticker) {
+    const code = cleanUsTickerCode(ticker);
+    const entry = usMarket.prices[code];
+    return entry && typeof entry.priceUsd === 'number' && entry.priceUsd > 0 ? entry.priceUsd : null;
+  }
+
+  function getUsMarketState() {
+    return {
+      prices: { ...usMarket.prices },
+      loading: usMarket.loading,
+      updatedAt: usMarket.updatedAt,
+      source: usMarket.source,
+      error: usMarket.error
+    };
+  }
+
+  function extractYahooChartPriceDecimal(data) {
+    const res = data && data.chart && Array.isArray(data.chart.result) ? data.chart.result[0] : null;
+    if (!res || !res.meta) return null;
+    const candidates = [
+      res.meta.regularMarketPrice,
+      res.meta.chartPreviousClose,
+      res.meta.previousClose
+    ];
+    for (const c of candidates) {
+      const n = Number(c);
+      if (isFinite(n) && n > 0) return Math.round(n * 10000) / 10000;
+    }
+    return null;
+  }
+
+  const US_PRIMARY_EXCHANGES = new Set(['NASDAQ', 'NYSE', 'AMEX', 'ARCA', 'CBOE', 'BATS']);
+
+  async function fetchUsBatchTradingView(codes) {
+    const cleanCodes = Array.from(new Set(
+      (codes || [])
+        .map((c) => cleanUsTickerCode(c))
+        .filter((c) => c.length >= 1)
+    ));
+    if (!cleanCodes.length) return {};
+
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 8000) : null;
+    try {
+      const payload = JSON.stringify({
+        filter: [
+          { left: 'name', operation: 'in_range', right: cleanCodes }
+        ],
+        columns: ['name', 'close', 'exchange'],
+        range: [0, Math.max(100, cleanCodes.length * 4)]
+      });
+      const res = await fetch('https://scanner.tradingview.com/america/scan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+        body: payload,
+        ...(controller ? { signal: controller.signal } : {})
+      });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data = await res.json();
+      const rows = data && Array.isArray(data.data) ? data.data : [];
+      const out = {};
+      const outPrimary = {};
+      const nowIso = new Date().toISOString();
+      rows.forEach((row) => {
+        const d = row && Array.isArray(row.d) ? row.d : [];
+        const code = cleanUsTickerCode(d[0] || (String((row && row.s) || '').split(':')[1] || ''));
+        const price = Number(d[1]);
+        const exchange = String(d[2] || (String((row && row.s) || '').split(':')[0] || '')).toUpperCase();
+        if (!code || !isFinite(price) || price <= 0) return;
+        const isPrimary = US_PRIMARY_EXCHANGES.has(exchange);
+        if (out[code] && outPrimary[code] && !isPrimary) return;
+        const rounded = Math.round(price * 10000) / 10000;
+        out[code] = rounded;
+        if (isPrimary) outPrimary[code] = true;
+        usMarket.prices[code] = { priceUsd: rounded, updatedAt: nowIso, source: 'TradingView US' };
+      });
+      if (Object.keys(out).length > 0) {
+        usMarket.updatedAt = nowIso;
+        usMarket.source = 'TradingView US';
+        usMarket.error = null;
+        saveUsPriceCache();
+      }
+      return out;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  async function fetchUsStockPrice(ticker, force = false) {
+    const code = cleanUsTickerCode(ticker);
+    if (!code) return null;
+
+    const cached = usMarket.prices[code];
+    if (!force && cached && cached.priceUsd > 0 && cached.updatedAt) {
+      const age = Date.now() - new Date(cached.updatedAt).getTime();
+      if (isFinite(age) && age < US_PRICE_TTL_MS) return cached.priceUsd;
+    }
+    if (!isOnline()) return cached ? cached.priceUsd : null;
+
+    // Primary: TradingView America Scanner (direct CORS-friendly, fast, reliable)
+    try {
+      const tvMap = await fetchUsBatchTradingView([code]);
+      if (tvMap[code] && tvMap[code] > 0) return tvMap[code];
+    } catch (err) {
+      // fallback to Yahoo Finance below
+    }
+
+    // Secondary fallback: Yahoo Finance (convert BRK.B -> BRK-B)
+    try {
+      const yahooSym = code.replace(/\./g, '-');
+      const yahooUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooSym)}?interval=1d&range=1d`;
+      const d = await fetchJsonTimeout(yahooUrl, 7000);
+      const price = extractYahooChartPriceDecimal(d);
+      if (price && isFinite(price) && price > 0) {
+        const nowIso = new Date().toISOString();
+        usMarket.prices[code] = { priceUsd: price, updatedAt: nowIso, source: 'Yahoo Finance' };
+        usMarket.updatedAt = nowIso;
+        usMarket.source = 'Yahoo Finance';
+        usMarket.error = null;
+        saveUsPriceCache();
+        return price;
+      }
+    } catch (err) {
+      // ignore fallback error
+    }
+
+    return cached ? cached.priceUsd : null;
+  }
+
+  function getActiveUsTickers(assetName = null) {
+    const targetAssets = assetName ? [assetName] : ['US ETF', 'US Stock'];
+    const tickerSet = new Set();
+    targetAssets.forEach((aName) => {
+      const txs = getTransactionsForAsset(aName);
+      if (!txs.length) return;
+      const qtyMap = new Map();
+      [...txs].reverse().forEach((tx) => {
+        const code = cleanUsTickerCode(normalizeTicker(aName, tx.ticker));
+        if (!code) return;
+        const cur = qtyMap.get(code) || 0;
+        if (tx.action_type === 'buy') qtyMap.set(code, cur + (Number(tx.quantity) || 0));
+        else if (tx.action_type === 'sell') qtyMap.set(code, Math.max(0, cur - (Number(tx.quantity) || 0)));
+      });
+      qtyMap.forEach((q, code) => {
+        if (q > 1e-10) tickerSet.add(code);
+      });
+    });
+    return Array.from(tickerSet);
+  }
+
+  async function fetchUsPricesForAsset(force = false, assetName = null) {
+    const tickers = getActiveUsTickers(assetName);
+    if (!tickers.length) return { updated: 0, total: 0 };
+    if (usMarket.loading) return { updated: 0, total: tickers.length };
+    if (!isOnline()) {
+      usMarket.error = 'Offline';
+      return { updated: 0, total: tickers.length };
+    }
+
+    const toFetch = force
+      ? tickers
+      : tickers.filter((code) => {
+        const c = usMarket.prices[code];
+        if (!c || !c.priceUsd || !c.updatedAt) return true;
+        const age = Date.now() - new Date(c.updatedAt).getTime();
+        return !isFinite(age) || age >= US_PRICE_TTL_MS;
+      });
+    if (!toFetch.length) return { updated: tickers.length, total: tickers.length };
+
+    usMarket.loading = true;
+    usMarket.error = null;
+    hooks.onMarketPriceChange();
+
+    let updated = 0;
+    try {
+      let tvMap = {};
+      try {
+        tvMap = await fetchUsBatchTradingView(toFetch);
+      } catch (err) {
+        tvMap = {};
+      }
+
+      const missing = [];
+      toFetch.forEach((code) => {
+        if (tvMap[code] && tvMap[code] > 0) updated += 1;
+        else missing.push(code);
+      });
+
+      if (missing.length > 0) {
+        const results = await Promise.allSettled(
+          missing.map((code) => fetchUsStockPrice(code, force))
+        );
+        results.forEach((r) => {
+          if (r.status === 'fulfilled' && r.value && r.value > 0) updated += 1;
+        });
+      }
+    } finally {
+      usMarket.loading = false;
+      if (updated === 0) {
+        usMarket.error = 'Gagal memuat harga pasar US';
+      } else {
+        usMarket.error = null;
+      }
+      hooks.onMarketPriceChange();
+    }
+
+    return { updated, total: tickers.length };
+  }
+
+  function startUsAutoRefresh() {
+    if (usRefreshTimer || typeof setInterval === 'undefined') return;
+    usRefreshTimer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (isOnline() && getActiveUsTickers().length > 0) {
+        fetchUsPricesForAsset(false);
+      }
+    }, US_PRICE_TTL_MS);
   }
 
   // --------------------------------------------------------------------------
@@ -1224,6 +1679,7 @@
     const cfg = getAssetConfig(assetName);
     const isBtc = cfg.name === 'BTC';
     const isSahamId = cfg.group === 'saham_id';
+    const isUsEquity = cfg.group === 'us_equity';
     const txNewestFirst = getTransactionsForAsset(cfg.name);
     // Replay chronologically (oldest first) for accurate average cost & realized P/L
     const txChrono = [...txNewestFirst].reverse();
@@ -1284,7 +1740,7 @@
         }
       } else if (tx.action_type === 'sell') {
         const netProceedsIdr = Math.max(0, toNum(tx.total_idr, 0) - toNum(tx.fee_idr, 0));
-        if ((isBtc || isSahamId) && isSellToCash(tx)) {
+        if ((isBtc || isSahamId || isUsEquity) && isSellToCash(tx)) {
           withdrawnToCashIdr += netProceedsIdr;
         }
         if (cfg.subGroup === 'idr_fund') {
@@ -1327,6 +1783,9 @@
         const divIdr = toNum(tx.total_idr, 0);
         h.dividendIdr += divIdr;
         totalDividendIdr += divIdr;
+        if (isUsEquity && isToCash(tx)) {
+          withdrawnToCashIdr += divIdr;
+        }
       }
     });
 
@@ -1343,6 +1802,7 @@
     let totalEquityIdr = 0;
     let totalEquityUsd = 0;
     let anyIdxLivePrice = false;
+    let anyUsLivePrice = false;
 
     holdingsMap.forEach((h) => {
       const isActive = cfg.subGroup === 'idr_fund' ? h.costIdr > 0 : h.qty > 1e-10;
@@ -1371,7 +1831,15 @@
         marketValueIdr = shares * currentPrice;
       } else if (cfg.group === 'us_equity') {
         avgPrice = h.qty > 0 ? h.costNative / h.qty : 0;
-        currentPrice = hasManualPrice ? manualVal : avgPrice;
+        const liveUs = getUsLivePrice(h.ticker);
+        if (liveUs !== null) {
+          currentPrice = liveUs;
+          hasLivePrice = true;
+          hasManualPrice = false;
+          anyUsLivePrice = true;
+        } else {
+          currentPrice = hasManualPrice ? manualVal : avgPrice;
+        }
         marketValueUsd = h.qty * currentPrice;
         marketValueIdr = marketValueUsd * effectiveUsdRate;
       } else if (cfg.group === 'unit_idr') {
@@ -1432,7 +1900,7 @@
     const allocatedIdr = typeof opts.allocatedIdr === 'number' && isFinite(opts.allocatedIdr)
       ? Math.round(opts.allocatedIdr)
       : Math.round(toNum(hooks.getAssetAllocation(cfg.name), 0));
-    const rdnDividendBonus = isSahamId ? totalDividendIdr : 0;
+    const rdnDividendBonus = (isSahamId || isUsEquity) ? totalDividendIdr : 0;
     const rawAvailableBalanceIdr = Math.round(allocatedIdr - totalModalIdr + totalRealizedPlIdr + rdnDividendBonus - withdrawnToCashIdr);
     const availableBalanceIdr = Math.max(0, rawAvailableBalanceIdr);
     const totalCombinedValueIdr = Math.round(availableBalanceIdr + totalEquityIdr);
@@ -1456,9 +1924,10 @@
       dividendIdr: Math.round(totalDividendIdr),
       totalRealizedAndDivIdr,
       effectiveUsdRate,
-      livePriceUsed: isBtc ? (btcLivePrice !== null) : (isSahamId ? anyIdxLivePrice : false),
+      livePriceUsed: isBtc ? (btcLivePrice !== null) : (isSahamId ? anyIdxLivePrice : (isUsEquity ? anyUsLivePrice : false)),
       btcMarket: isBtc ? getBtcMarketState() : null,
       idxMarket: isSahamId ? getIdxMarketState() : null,
+      usMarket: isUsEquity ? getUsMarketState() : null,
       buyTxCount: buyTransactions.length,
       singleBuyTx: buyTransactions.length === 1 ? buyTransactions[0] : null,
       holdings: activeHoldings,
@@ -1477,6 +1946,8 @@
     startBtcAutoRefresh();
     loadIdxPriceCache();
     startIdxAutoRefresh();
+    loadUsPriceCache();
+    startUsAutoRefresh();
   }
 
   // Export clean public API
@@ -1485,11 +1956,15 @@
     SUPPORTED_ASSET_NAMES,
     IDX_POPULAR_STOCKS,
     getIdxStockName,
+    US_POPULAR_ETFS,
+    US_POPULAR_STOCKS,
+    getUsTickerName,
     init,
     getAssetConfig,
     isSupportedAssetName,
     getTodayIso,
     isSellToCash,
+    isToCash,
     stripInternalTags,
     attachSellDestinationTag,
     fetchBtcIdrPrice,
@@ -1498,6 +1973,10 @@
     fetchIdxPricesForAsset,
     getIdxLivePrice,
     getIdxMarketState,
+    fetchUsStockPrice,
+    fetchUsPricesForAsset,
+    getUsLivePrice,
+    getUsMarketState,
     getTransactionsForAsset,
     getAllEntries: () => [...entries],
     createTransaction,

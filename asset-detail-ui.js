@@ -857,11 +857,21 @@
     // Group 2: US Stock & US ETF
     if (cfg.group === 'us_equity') {
       const mvUsdText = ctx.getHideBalance() ? '$ •••••' : formatUsdVal(h.marketValueUsd, 2);
+      const store = global.AssetJournalStore;
+      const tickerName = store && store.getUsTickerName ? store.getUsTickerName(cfg.name, h.ticker) : '';
       return `
         <article class="ad-holding-card">
           <div class="ad-holding-top">
             <div class="ad-holding-id">
-              <span class="ad-ticker-badge is-us">${ctx.escapeHtml(h.ticker)}</span>
+              <div class="ad-holding-id-row">
+                <span class="ad-ticker-badge is-us">${ctx.escapeHtml(h.ticker)}</span>
+                <button type="button" class="ad-edit-price-btn" data-ad-action="edit-us-purchase"
+                  data-ticker="${ctx.escapeHtml(h.ticker)}" title="Ubah data pembelian ${ctx.escapeHtml(h.ticker)}">
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+                  <span>Edit Beli</span>
+                </button>
+              </div>
+              ${tickerName ? `<span class="ad-holding-company">${ctx.escapeHtml(tickerName)}</span>` : ''}
               <span class="ad-holding-qty tabular">${ctx.escapeHtml(formatNumberId(h.qty, 6))} Shares</span>
             </div>
             <div class="ad-holding-pl ${plClass} tabular">
@@ -875,8 +885,13 @@
               <span class="ad-kv-val tabular">${ctx.escapeHtml(formatUsdVal(h.avgPrice, 2))}</span>
             </div>
             <div class="ad-kv">
-              <span class="ad-kv-label">Harga Saat Ini ($) ${editPriceBtn('Harga Saat Ini ($)')}</span>
-              <span class="ad-kv-val is-editable tabular">${ctx.escapeHtml(formatUsdVal(h.currentPrice, 2))}</span>
+              <span class="ad-kv-label">
+                Harga Saat Ini ($)
+                ${h.hasLivePrice
+                  ? '<span class="ad-live-tag">Live</span>'
+                  : editPriceBtn('Harga Saat Ini ($)')}
+              </span>
+              <span class="ad-kv-val ${h.hasLivePrice ? 'is-strong' : 'is-editable'} tabular">${ctx.escapeHtml(formatUsdVal(h.currentPrice, 2))}</span>
             </div>
             <div class="ad-kv">
               <span class="ad-kv-label">Nilai Pasar ($)</span>
@@ -1021,6 +1036,7 @@
 
   function renderPortfolioSubTab(data) {
     const isBtc = data.assetName === 'BTC';
+    const isUsEquity = data.config && data.config.group === 'us_equity';
     if (!data.holdings.length) {
       return `
         <div class="ad-empty-card card">
@@ -1029,8 +1045,8 @@
           </div>
           <h4 class="ad-empty-title">Belum ada portofolio aktif di ${ctx.escapeHtml(data.assetName)}</h4>
           <p class="ad-empty-desc">
-            ${isBtc
-              ? `Saldo Tersedia BTC Anda saat ini <strong>${ctx.escapeHtml(maskMoney(ctx.formatRp(data.availableBalanceIdr)))}</strong>. Catat pembelian BTC untuk mulai memantau valuasi realtime.`
+            ${(isBtc || isUsEquity)
+              ? `Saldo Tersedia ${ctx.escapeHtml(data.assetName)} Anda saat ini <strong>${ctx.escapeHtml(maskMoney(ctx.formatRp(data.availableBalanceIdr)))}</strong>. Catat pembelian pertama untuk mulai memantau valuasi realtime.`
               : 'Catat transaksi pembelian pertama di Jurnal Transaksi untuk menghitung harga rata-rata, valuasi pasar, dan P/L secara otomatis.'}
           </p>
           <button type="button" class="btn-primary ad-empty-cta" data-ad-action="add-tx">
@@ -1050,6 +1066,14 @@
           ? `Harga pasar BTC/IDR realtime (${ctx.escapeHtml(m.source || 'Market')}${timeStr ? ` • ${timeStr}` : ''})`
           : 'Harga pasar BTC/IDR otomatis mengikuti market saat online.');
       hintHtml = srcText;
+    } else if (isUsEquity) {
+      const m = data.usMarket || {};
+      const timeStr = formatTimeHHMM(m.updatedAt);
+      hintHtml = m.loading
+        ? 'Memperbarui harga pasar US (USD)...'
+        : (data.livePriceUsed
+          ? `Harga pasar US realtime (${ctx.escapeHtml(m.source || 'Market')}${timeStr ? ` • ${timeStr}` : ''})`
+          : 'Ketuk <strong>Edit</strong> pada harga ($) jika harga pasar live belum tersedia.');
     }
 
     return `
@@ -1060,7 +1084,11 @@
             <button type="button" class="ad-btn-refresh-sm" data-ad-action="refresh-btc-price" title="Perbarui harga BTC/IDR">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
             </button>
-          ` : ''}
+          ` : (isUsEquity ? `
+            <button type="button" class="ad-btn-refresh-sm" data-ad-action="refresh-us-prices" title="Perbarui harga pasar ${ctx.escapeHtml(data.assetName)}">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+            </button>
+          ` : '')}
           <button type="button" class="ad-btn-add-sm" data-ad-action="add-tx">+ Transaksi</button>
         </div>
       </div>
@@ -1102,6 +1130,8 @@
     const store = global.AssetJournalStore;
     const cfg = data.config;
     const isBtc = cfg.name === 'BTC';
+    const isSahamId = cfg.group === 'saham_id';
+    const isUsEquity = cfg.group === 'us_equity';
     const headerHtml = `
       <div class="ad-journal-bar">
         <span class="ad-journal-count">${data.transactions.length} Transaksi Tercatat</span>
@@ -1137,7 +1167,8 @@
       const usdSub = (cfg.group === 'us_equity' && tx.action_type !== 'dividend')
         ? formatUsdVal(tx.quantity * tx.price_per_unit, 2)
         : (cfg.subGroup === 'usd_cash' && tx.action_type !== 'dividend' ? formatUsdVal(tx.quantity, 2) : null);
-      const toCashBadge = (isBtc && store && store.isSellToCash(tx))
+      const isCashDest = store && (store.isToCash ? store.isToCash(tx) : store.isSellToCash(tx));
+      const toCashBadge = ((isBtc || isSahamId || isUsEquity) && isCashDest)
         ? '<span class="ad-dest-pill">→ Sisa Kas</span>'
         : '';
       const cleanNote = (store && store.stripInternalTags) ? store.stripInternalTags(tx.note) : tx.note;
@@ -1202,7 +1233,8 @@
     const cfg = data.config;
     const isBtc = cfg.name === 'BTC';
     const isSahamId = cfg.group === 'saham_id';
-    const hasRdnFlow = isBtc || isSahamId;
+    const isUsEquity = cfg.group === 'us_equity';
+    const hasRdnFlow = isBtc || isSahamId || isUsEquity;
     const user = ctx.getAuthUser();
     const syncBadge = user
       ? (data.pendingCount > 0 ? 'Menunggu Sync' : 'Cloud Sync')
@@ -1253,6 +1285,18 @@
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
         </button>
       `;
+    } else if (isUsEquity) {
+      const um = data.usMarket || {};
+      const usLiveText = um.loading
+        ? 'Memuat harga US...'
+        : (data.livePriceUsed ? 'Harga US Live' : 'Refresh Harga US');
+      summaryHeadRightHtml = `
+        <button type="button" class="ad-btc-live-pill tabular" data-ad-action="refresh-us-prices" title="Ketuk untuk perbarui harga pasar ${ctx.escapeHtml(cfg.name)}">
+          <span class="ad-live-dot"></span>
+          <span>${ctx.escapeHtml(usLiveText)}</span>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+        </button>
+      `;
     }
 
     root.innerHTML = `
@@ -1288,7 +1332,7 @@
           <div class="ad-summary-grid ${hasRdnFlow ? 'is-btc-grid' : ''}">
             ${hasRdnFlow ? `
               <div class="ad-stat-box is-rdn">
-                <span class="ad-stat-label">Saldo Tersedia (RDN ${isBtc ? 'BTC' : 'Saham ID'})</span>
+                <span class="ad-stat-label">Saldo Tersedia (RDN ${ctx.escapeHtml(cfg.name)})</span>
                 <span class="ad-stat-val is-blue tabular">${ctx.escapeHtml(maskMoney(ctx.formatRp(data.availableBalanceIdr)))}</span>
                 <span class="ad-stat-sub tabular">Alokasi: ${ctx.escapeHtml(maskMoney(ctx.formatRp(data.allocatedIdr)))}</span>
               </div>
@@ -1442,18 +1486,20 @@
     const cfg = store.getAssetConfig(uiState.assetName);
     const isBtc = cfg.name === 'BTC';
     const isSahamId = cfg.group === 'saham_id';
+    const isUsEquity = cfg.group === 'us_equity';
     const isEdit = Boolean(editTx);
     const liveFx = Math.round(ctx.getUsdRate() || 16000);
     const currentData = store.computeAssetPortfolio(cfg.name, liveFx);
     const btcMarket = isBtc ? (store.getBtcMarketState() || {}) : {};
     const btcLivePrice = isBtc && btcMarket.priceIdr > 0 ? Math.round(btcMarket.priceIdr) : 0;
 
-    // Available balance cap for BTC / Saham ID Buy (if editing an existing buy, add back its previous total+fee)
-    const editPrevBuyCost = ((isBtc || isSahamId) && isEdit && editTx.action_type === 'buy')
+    // Available balance cap for BTC / Saham ID / US Equity Buy (if editing an existing buy, add back its previous total+fee)
+    const editPrevBuyCost = ((isBtc || isSahamId || isUsEquity) && isEdit && editTx.action_type === 'buy')
       ? (Math.round(Number(editTx.total_idr) || 0) + Math.round(Number(editTx.fee_idr) || 0))
       : 0;
     const maxBtcBuyIdr = isBtc ? Math.max(0, currentData.availableBalanceIdr + editPrevBuyCost) : Infinity;
     const maxSahamBuyIdr = isSahamId ? Math.max(0, currentData.availableBalanceIdr + editPrevBuyCost) : Infinity;
+    const maxUsBuyIdr = isUsEquity ? Math.max(0, currentData.availableBalanceIdr + editPrevBuyCost) : Infinity;
 
     // Max BTC qty available to sell (if editing an existing sell, add back its previous qty)
     const activeBtcHolding = isBtc && currentData.holdings[0] ? currentData.holdings[0] : null;
@@ -1474,12 +1520,28 @@
       return Math.max(0, activeLots + editAdd);
     };
 
+    const getMaxUsSellShares = (tickerRaw) => {
+      if (!isUsEquity) return Infinity;
+      const code = String(tickerRaw || '').trim().toUpperCase().replace(/[^A-Z0-9.-]/g, '');
+      if (!code) return 0;
+      const h = currentData.holdings.find((item) => item.ticker.toUpperCase() === code);
+      const activeShares = h ? (Number(h.qty) || 0) : 0;
+      const editAdd = (isEdit && editTx.action_type === 'sell' && String(editTx.ticker || '').toUpperCase() === code)
+        ? (Number(editTx.quantity) || 0)
+        : 0;
+      return Math.max(0, activeShares + editAdd);
+    };
+
     let currentAction = editTx ? editTx.action_type : 'buy';
     if (isBtc && currentAction === 'dividend') currentAction = 'buy';
 
     let btcSellDest = (isBtc && isEdit && store.isSellToCash(editTx)) ? 'cash' : 'rdn';
     let sahamSellDest = (isSahamId && isEdit && store.isSellToCash(editTx)) ? 'cash' : 'rdn';
+    const editIsToCash = isEdit && (store.isToCash ? store.isToCash(editTx) : store.isSellToCash(editTx));
+    let usSellDest = (isUsEquity && isEdit && editTx.action_type === 'sell' && editIsToCash) ? 'cash' : 'rdn';
+    let usDivDest = (isUsEquity && isEdit && editTx.action_type === 'dividend' && editIsToCash) ? 'cash' : 'rdn';
     let btcSellUseMaxQty = false;
+    let usSellUseMaxQty = false;
     let liveFetchSeq = 0;
 
     const initTicker = editTx
@@ -1729,6 +1791,192 @@
       }
     }
 
+    function updateUsTickerContext(codeRaw, fetchIfMissing = false) {
+      if (!isUsEquity) return;
+      const code = String(codeRaw || '').trim().toUpperCase().replace(/[^A-Z0-9.-]/g, '').slice(0, 10);
+
+      // Update active shares hint, estimated full value & Max button in Sell mode
+      const sellHintEl = document.getElementById('ad-us-sell-hint');
+      const sellEstEl = document.getElementById('ad-us-sell-est');
+      const maxSellBtn = document.getElementById('ad-us-max-sell');
+      const shares = getMaxUsSellShares(code);
+      if (sellHintEl) {
+        sellHintEl.innerHTML = code
+          ? `Aktif ${ctx.escapeHtml(code)}: <strong>${ctx.escapeHtml(formatNumberId(shares, 6))} Shares</strong>`
+          : 'Pilih ticker';
+        if (maxSellBtn) maxSellBtn.disabled = shares <= 1e-10;
+      }
+
+      const updateEstHint = (livePriceUsd) => {
+        if (!sellEstEl) return;
+        const fxNow = parseIdrInput((document.getElementById('ad-f-fx') || {}).value) || liveFx;
+        const holding = currentData.holdings.find((item) => item.ticker.toUpperCase() === code);
+        const refPriceUsd = (livePriceUsd && livePriceUsd > 0)
+          ? livePriceUsd
+          : (holding ? holding.currentPrice : 0);
+        const estIdr = shares > 1e-10 && refPriceUsd > 0 ? Math.round(shares * refPriceUsd * fxNow) : 0;
+        if (estIdr > 0) {
+          sellEstEl.textContent = `Estimasi nilai penuh saat ini: ${ctx.formatRp(estIdr)} (${formatUsdVal(shares * refPriceUsd, 2)})`;
+          sellEstEl.hidden = false;
+        } else {
+          sellEstEl.textContent = '';
+          sellEstEl.hidden = true;
+        }
+      };
+
+      // Update Live Price button in Buy/Sell mode
+      const liveBtn = document.getElementById('ad-us-use-live');
+      const applyLiveBtn = (priceUsd) => {
+        if (liveBtn) {
+          if (priceUsd && priceUsd > 0) {
+            liveBtn.dataset.livePrice = String(priceUsd);
+            liveBtn.textContent = `Live: ${formatUsdVal(priceUsd, 2)}`;
+            liveBtn.hidden = false;
+          } else {
+            liveBtn.dataset.livePrice = '';
+            liveBtn.hidden = true;
+          }
+        }
+        updateEstHint(priceUsd);
+      };
+
+      if (!code || code.length < 1) {
+        applyLiveBtn(null);
+        return;
+      }
+
+      const cached = store.getUsLivePrice ? store.getUsLivePrice(code) : null;
+      if (cached) {
+        applyLiveBtn(cached);
+        return;
+      }
+
+      applyLiveBtn(null);
+      if (fetchIfMissing && store.fetchUsStockPrice) {
+        const reqId = ++liveFetchSeq;
+        store.fetchUsStockPrice(code, false).then((priceUsd) => {
+          if (reqId !== liveFetchSeq) return;
+          const tEl = document.getElementById('ad-f-ticker');
+          if (!tEl || tEl.value.trim().toUpperCase() !== code) return;
+          applyLiveBtn(priceUsd);
+        });
+      }
+    }
+
+    function bindUsAutocomplete() {
+      if (!isUsEquity) return;
+      const tickerEl = document.getElementById('ad-f-ticker');
+      const acEl = document.getElementById('ad-ticker-ac');
+      if (!tickerEl || !acEl) return;
+
+      const isEtf = cfg.name === 'US ETF';
+      const tickerList = isEtf
+        ? (Array.isArray(store.US_POPULAR_ETFS) ? store.US_POPULAR_ETFS : [])
+        : (Array.isArray(store.US_POPULAR_STOCKS) ? store.US_POPULAR_STOCKS : []);
+      const activeMap = new Map(currentData.holdings.map((h) => [h.ticker.toUpperCase(), Number(h.qty) || 0]));
+
+      const renderSuggestions = (queryRaw) => {
+        const q = String(queryRaw || '').trim().toUpperCase();
+        let matches = [];
+
+        if (!q) {
+          // Prioritize active holdings when Sell or Dividend
+          if (currentAction === 'sell' || currentAction === 'dividend') {
+            currentData.holdings.forEach((h) => {
+              const code = h.ticker.toUpperCase();
+              const name = (store.getUsTickerName && store.getUsTickerName(cfg.name, code)) || (isEtf ? 'US ETF' : 'US Stock');
+              matches.push({ code, name, activeShares: Number(h.qty) || 0 });
+            });
+          }
+          tickerList.slice(0, 8).forEach((s) => {
+            if (!matches.some((m) => m.code === s.code)) {
+              matches.push({ code: s.code, name: s.name, activeShares: activeMap.get(s.code) || 0 });
+            }
+          });
+          matches = matches.slice(0, 8);
+        } else {
+          const prefixCode = [];
+          const containsCode = [];
+          const containsName = [];
+
+          // Include any active custom ticker not in static list
+          currentData.holdings.forEach((h) => {
+            const code = h.ticker.toUpperCase();
+            if (!tickerList.some((s) => s.code === code) && code.includes(q)) {
+              prefixCode.push({ code, name: 'Portofolio Aktif', activeShares: Number(h.qty) || 0 });
+            }
+          });
+
+          tickerList.forEach((s) => {
+            const codeU = s.code.toUpperCase();
+            const nameU = s.name.toUpperCase();
+            const item = { code: s.code, name: s.name, activeShares: activeMap.get(codeU) || 0 };
+            if (codeU.startsWith(q)) prefixCode.push(item);
+            else if (codeU.includes(q)) containsCode.push(item);
+            else if (nameU.includes(q)) containsName.push(item);
+          });
+
+          matches = [...prefixCode, ...containsCode, ...containsName].slice(0, 8);
+        }
+
+        if (!matches.length) {
+          acEl.hidden = true;
+          acEl.innerHTML = '';
+          return;
+        }
+
+        acEl.innerHTML = matches.map((m) => `
+          <button type="button" class="ad-ac-item" data-ac-code="${ctx.escapeHtml(m.code)}">
+            <span class="ad-ac-code">${ctx.escapeHtml(m.code)}</span>
+            <span class="ad-ac-name">${ctx.escapeHtml(m.name)}</span>
+            ${m.activeShares > 1e-10 ? `<span class="ad-ac-tag tabular">${ctx.escapeHtml(formatNumberId(m.activeShares, 4))} sh</span>` : ''}
+          </button>
+        `).join('');
+        acEl.hidden = false;
+      };
+
+      tickerEl.addEventListener('focus', () => {
+        renderSuggestions(tickerEl.value);
+      });
+
+      tickerEl.addEventListener('input', () => {
+        usSellUseMaxQty = false;
+        const cleaned = tickerEl.value.toUpperCase().replace(/[^A-Z0-9.-]/g, '').slice(0, 10);
+        if (tickerEl.value !== cleaned) tickerEl.value = cleaned;
+        renderSuggestions(cleaned);
+        updateUsTickerContext(cleaned, cleaned.length >= 2);
+        updatePreview();
+      });
+
+      tickerEl.addEventListener('blur', () => {
+        setTimeout(() => {
+          acEl.hidden = true;
+        }, 160);
+      });
+
+      acEl.addEventListener('mousedown', (e) => {
+        const btn = e.target.closest('[data-ac-code]');
+        if (!btn) return;
+        e.preventDefault();
+        usSellUseMaxQty = false;
+        const code = btn.dataset.acCode;
+        tickerEl.value = code;
+        acEl.hidden = true;
+        updateUsTickerContext(code, true);
+        const priceEl = document.getElementById('ad-f-price');
+        const cached = store.getUsLivePrice ? store.getUsLivePrice(code) : null;
+        if (currentAction !== 'dividend' && priceEl && !parseFlexNumber(priceEl.value) && cached > 0) {
+          priceEl.value = String(Number(cached.toFixed(2)));
+        }
+        updatePreview();
+      });
+
+      // Initialize context if editing or prefilled
+      if (tickerEl.value.trim()) {
+        updateUsTickerContext(tickerEl.value.trim(), true);
+      }
+    }
+
     function renderAdaptiveFields(action, preserveValues = {}) {
       const tickerVal = preserveValues.ticker !== undefined ? preserveValues.ticker : initTicker;
       const qtyVal = preserveValues.qty !== undefined ? preserveValues.qty : initQty;
@@ -1741,12 +1989,12 @@
       }
 
       const tickerFieldHtml = cfg.hasTicker ? (
-        isSahamId ? `
+        (isSahamId || isUsEquity) ? `
           <div class="form-group">
             <label class="form-label" for="ad-f-ticker">${ctx.escapeHtml(cfg.tickerLabel)}</label>
             <div class="ad-ac-wrap">
               <input id="ad-f-ticker" class="form-input is-upper"
-                type="text" maxlength="6" placeholder="${ctx.escapeHtml(cfg.tickerPlaceholder)}"
+                type="text" maxlength="${isUsEquity ? 10 : 6}" placeholder="${ctx.escapeHtml(cfg.tickerPlaceholder)}"
                 value="${ctx.escapeHtml(tickerVal)}" required autocomplete="off" />
               <div id="ad-ticker-ac" class="ad-ac-dropdown" hidden></div>
             </div>
@@ -1754,7 +2002,7 @@
         ` : `
           <div class="form-group">
             <label class="form-label" for="ad-f-ticker">${ctx.escapeHtml(cfg.tickerLabel)}</label>
-            <input id="ad-f-ticker" class="form-input ${cfg.group === 'us_equity' ? 'is-upper' : ''}"
+            <input id="ad-f-ticker" class="form-input"
               type="text" maxlength="24" placeholder="${ctx.escapeHtml(cfg.tickerPlaceholder)}"
               value="${ctx.escapeHtml(tickerVal)}" ${cfg.tickerOptional ? '' : 'required'} autocomplete="off" />
           </div>
@@ -1904,9 +2152,9 @@
         return;
       }
 
-      // Dividend / Kupon form (non-BTC assets, including Saham ID)
+      // Dividend / Kupon form (non-BTC assets, including Saham ID & US Equity)
       if (action === 'dividend') {
-        if (cfg.group === 'us_equity') {
+        if (isUsEquity) {
           fieldsEl.innerHTML = `
             ${tickerFieldHtml}
             <div class="ad-row-2">
@@ -1920,11 +2168,33 @@
               </div>
               <div class="form-group">
                 <label class="form-label" for="ad-f-fx">Kurs Rp / USD</label>
-                <input id="ad-f-fx" class="form-input tabular" type="text" inputmode="numeric"
-                  placeholder="16.000" value="${ctx.escapeHtml(fxVal)}" required autocomplete="off" />
+                <div class="ad-input-wrap">
+                  <span class="ad-input-prefix">Rp</span>
+                  <input id="ad-f-fx" class="form-input ad-has-prefix tabular" type="text" inputmode="numeric"
+                    placeholder="16.000" value="${ctx.escapeHtml(fxVal)}" required autocomplete="off" />
+                </div>
+              </div>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Tujuan Dana Dividen</label>
+              <div class="ad-dest-switch" id="ad-us-div-dest-switch">
+                <button type="button" class="ad-dest-btn ${usDivDest === 'rdn' ? 'active' : ''}" data-dest="rdn">Saldo Tersedia ${ctx.escapeHtml(cfg.name)}</button>
+                <button type="button" class="ad-dest-btn ${usDivDest === 'cash' ? 'active' : ''}" data-dest="cash">Masuk ke Sisa Kas</button>
               </div>
             </div>
           `;
+          const divDestSwitch = document.getElementById('ad-us-div-dest-switch');
+          if (divDestSwitch) {
+            divDestSwitch.addEventListener('click', (e) => {
+              const b = e.target.closest('[data-dest]');
+              if (!b) return;
+              usDivDest = b.dataset.dest === 'cash' ? 'cash' : 'rdn';
+              divDestSwitch.querySelectorAll('.ad-dest-btn').forEach((btn) => {
+                btn.classList.toggle('active', btn.dataset.dest === usDivDest);
+              });
+              updatePreview();
+            });
+          }
         } else {
           fieldsEl.innerHTML = `
             ${tickerFieldHtml}
@@ -2063,34 +2333,185 @@
           });
         }
       }
-      // Group 2: US Stock & US ETF (Buy / Sell)
-      else if (cfg.group === 'us_equity') {
-        fieldsEl.innerHTML = `
-          ${tickerFieldHtml}
-          <div class="ad-row-2">
+      // Group 2: US Stock & US ETF (Nominal Rp + Max + Fractional Shares + Live USD Price & FX)
+      else if (isUsEquity) {
+        usSellUseMaxQty = false;
+        if (action === 'buy') {
+          fieldsEl.innerHTML = `
+            ${tickerFieldHtml}
             <div class="form-group">
-              <label class="form-label" for="ad-f-qty">Jumlah Shares</label>
-              <input id="ad-f-qty" class="form-input tabular" type="text" inputmode="decimal"
-                placeholder="cth: 0.525" value="${ctx.escapeHtml(qtyVal)}" required autocomplete="off" />
+              <div class="ad-label-row">
+                <label class="form-label" for="ad-f-total">Nominal Beli (Rp)</label>
+                <span class="ad-avail-hint tabular">Tersedia: <strong>${ctx.escapeHtml(ctx.formatRp(maxUsBuyIdr))}</strong></span>
+              </div>
+              <div class="ad-input-with-max">
+                <div class="ad-input-wrap" style="flex:1">
+                  <span class="ad-input-prefix">Rp</span>
+                  <input id="ad-f-total" class="form-input ad-has-prefix tabular" type="text" inputmode="numeric"
+                    placeholder="cth: 1.500.000" value="${ctx.escapeHtml(totalVal)}" required autocomplete="off" />
+                </div>
+                <button type="button" class="ad-max-btn" id="ad-us-max-buy" ${maxUsBuyIdr <= 0 ? 'disabled' : ''}>Max</button>
+              </div>
             </div>
             <div class="form-group">
-              <label class="form-label" for="ad-f-price">Harga per Share ($)</label>
+              <div class="ad-label-row">
+                <label class="form-label" for="ad-f-price">Harga Beli per Share ($)</label>
+                <button type="button" class="ad-use-live-btn tabular" id="ad-us-use-live" hidden></button>
+              </div>
               <div class="ad-input-wrap">
                 <span class="ad-input-prefix">$</span>
                 <input id="ad-f-price" class="form-input ad-has-prefix tabular" type="text" inputmode="decimal"
-                  placeholder="cth: 485.20" value="${ctx.escapeHtml(priceVal)}" required autocomplete="off" />
+                  placeholder="cth: 540.25" value="${ctx.escapeHtml(priceVal)}" required autocomplete="off" />
               </div>
             </div>
-          </div>
-          <div class="form-group">
-            <label class="form-label" for="ad-f-fx">Kurs Rp / USD</label>
-            <div class="ad-input-wrap">
-              <span class="ad-input-prefix">Rp</span>
-              <input id="ad-f-fx" class="form-input ad-has-prefix tabular" type="text" inputmode="numeric"
-                placeholder="16.000" value="${ctx.escapeHtml(fxVal)}" required autocomplete="off" />
+            <div class="form-group">
+              <label class="form-label" for="ad-f-fx">Kurs Beli (Rp / USD)</label>
+              <div class="ad-input-wrap">
+                <span class="ad-input-prefix">Rp</span>
+                <input id="ad-f-fx" class="form-input ad-has-prefix tabular" type="text" inputmode="numeric"
+                  placeholder="16.000" value="${ctx.escapeHtml(fxVal)}" required autocomplete="off" />
+              </div>
             </div>
-          </div>
-        `;
+          `;
+        } else {
+          // US Equity Sell (Nominal Jual Rp + Max + Price $ + Kurs Rp/USD + Destination)
+          const initSellShares = getMaxUsSellShares(tickerVal);
+          fieldsEl.innerHTML = `
+            ${tickerFieldHtml}
+            <div class="form-group">
+              <div class="ad-label-row">
+                <label class="form-label" for="ad-f-total">Nominal Jual (Rp)</label>
+                <span class="ad-avail-hint tabular" id="ad-us-sell-hint">
+                  ${tickerVal ? `Aktif ${ctx.escapeHtml(tickerVal.toUpperCase())}: <strong>${ctx.escapeHtml(formatNumberId(initSellShares, 6))} Shares</strong>` : 'Pilih ticker'}
+                </span>
+              </div>
+              <div class="ad-input-with-max">
+                <div class="ad-input-wrap" style="flex:1">
+                  <span class="ad-input-prefix">Rp</span>
+                  <input id="ad-f-total" class="form-input ad-has-prefix tabular" type="text" inputmode="numeric"
+                    placeholder="cth: 2.000.000" value="${ctx.escapeHtml(totalVal)}" required autocomplete="off" />
+                </div>
+                <button type="button" class="ad-max-btn" id="ad-us-max-sell" ${initSellShares <= 1e-10 ? 'disabled' : ''}>Max</button>
+              </div>
+              <span class="ad-field-hint tabular" id="ad-us-sell-est" hidden></span>
+            </div>
+            <div class="form-group">
+              <div class="ad-label-row">
+                <label class="form-label" for="ad-f-price">Harga Jual per Share ($)</label>
+                <button type="button" class="ad-use-live-btn tabular" id="ad-us-use-live" hidden></button>
+              </div>
+              <div class="ad-input-wrap">
+                <span class="ad-input-prefix">$</span>
+                <input id="ad-f-price" class="form-input ad-has-prefix tabular" type="text" inputmode="decimal"
+                  placeholder="cth: 580.00" value="${ctx.escapeHtml(priceVal)}" required autocomplete="off" />
+              </div>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="ad-f-fx">Kurs Jual (Rp / USD)</label>
+              <div class="ad-input-wrap">
+                <span class="ad-input-prefix">Rp</span>
+                <input id="ad-f-fx" class="form-input ad-has-prefix tabular" type="text" inputmode="numeric"
+                  placeholder="16.000" value="${ctx.escapeHtml(fxVal)}" required autocomplete="off" />
+              </div>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Tujuan Dana Hasil Jual</label>
+              <div class="ad-dest-switch" id="ad-us-dest-switch">
+                <button type="button" class="ad-dest-btn ${usSellDest === 'rdn' ? 'active' : ''}" data-dest="rdn">Saldo Tersedia ${ctx.escapeHtml(cfg.name)}</button>
+                <button type="button" class="ad-dest-btn ${usSellDest === 'cash' ? 'active' : ''}" data-dest="cash">Masuk ke Sisa Kas</button>
+              </div>
+            </div>
+          `;
+        }
+
+        // Bind US Equity helper buttons
+        const maxBuyBtn = document.getElementById('ad-us-max-buy');
+        const maxSellBtn = document.getElementById('ad-us-max-sell');
+        const useLiveBtn = document.getElementById('ad-us-use-live');
+        const destSwitch = document.getElementById('ad-us-dest-switch');
+        const totalEl = document.getElementById('ad-f-total');
+        const priceEl = document.getElementById('ad-f-price');
+        const fxEl = document.getElementById('ad-f-fx');
+
+        const syncMaxSellTotal = () => {
+          if (!usSellUseMaxQty || !totalEl) return;
+          const tEl = document.getElementById('ad-f-ticker');
+          const maxShares = getMaxUsSellShares(tEl ? tEl.value : '');
+          const pNow = parseFlexNumber(priceEl ? priceEl.value : '') || 0;
+          const fxNow = parseIdrInput(fxEl ? fxEl.value : '') || liveFx;
+          if (maxShares > 1e-10 && pNow > 0 && fxNow > 0) {
+            totalEl.value = Math.round(maxShares * pNow * fxNow).toLocaleString('id-ID');
+          }
+        };
+
+        if (maxBuyBtn && totalEl) {
+          maxBuyBtn.addEventListener('click', () => {
+            const feeNow = Math.max(0, parseIdrInput(feeInput ? feeInput.value : '') || 0);
+            const maxNominal = Math.max(0, maxUsBuyIdr - feeNow);
+            totalEl.value = maxNominal > 0 ? Math.round(maxNominal).toLocaleString('id-ID') : '';
+            updatePreview();
+          });
+        }
+        if (maxSellBtn && totalEl) {
+          maxSellBtn.addEventListener('click', () => {
+            const tEl = document.getElementById('ad-f-ticker');
+            const code = String(tEl ? tEl.value : '').trim().toUpperCase();
+            const maxShares = getMaxUsSellShares(code);
+            if (maxShares <= 1e-10) {
+              ctx.showToast(`Belum ada posisi aktif ${code || cfg.name} untuk dijual`);
+              return;
+            }
+            const holding = currentData.holdings.find((item) => item.ticker.toUpperCase() === code);
+            const liveP = Number(useLiveBtn && useLiveBtn.dataset.livePrice) || (store.getUsLivePrice ? store.getUsLivePrice(code) : 0) || 0;
+            const sellPrice = parseFlexNumber(priceEl ? priceEl.value : '') || liveP || (holding ? holding.currentPrice : 0);
+            if (sellPrice > 0 && priceEl && !parseFlexNumber(priceEl.value)) {
+              priceEl.value = String(Number(sellPrice.toFixed(2)));
+            }
+            const fxNow = parseIdrInput(fxEl ? fxEl.value : '') || liveFx;
+            const fullIdr = Math.round(maxShares * sellPrice * fxNow);
+            totalEl.value = fullIdr > 0 ? fullIdr.toLocaleString('id-ID') : '';
+            usSellUseMaxQty = true;
+            updatePreview();
+          });
+        }
+        if (useLiveBtn && priceEl) {
+          useLiveBtn.addEventListener('click', () => {
+            const p = Number(useLiveBtn.dataset.livePrice) || 0;
+            if (p > 0) {
+              priceEl.value = String(Number(p.toFixed(2)));
+              syncMaxSellTotal();
+              updatePreview();
+            }
+          });
+        }
+        if (destSwitch) {
+          destSwitch.addEventListener('click', (e) => {
+            const b = e.target.closest('[data-dest]');
+            if (!b) return;
+            usSellDest = b.dataset.dest === 'cash' ? 'cash' : 'rdn';
+            destSwitch.querySelectorAll('.ad-dest-btn').forEach((btn) => {
+              btn.classList.toggle('active', btn.dataset.dest === usSellDest);
+            });
+            updatePreview();
+          });
+        }
+        if (totalEl) {
+          totalEl.addEventListener('input', () => {
+            usSellUseMaxQty = false;
+          });
+        }
+        if (priceEl) {
+          priceEl.addEventListener('input', () => {
+            syncMaxSellTotal();
+          });
+        }
+        if (fxEl) {
+          fxEl.addEventListener('input', () => {
+            syncMaxSellTotal();
+            const tEl = document.getElementById('ad-f-ticker');
+            if (tEl && tEl.value.trim()) updateUsTickerContext(tEl.value.trim(), false);
+          });
+        }
       }
       // Group 3: Gold (Buy / Sell)
       else if (cfg.group === 'unit_idr') {
@@ -2174,6 +2595,8 @@
 
       if (isSahamId) {
         bindIdxAutocomplete();
+      } else if (isUsEquity) {
+        bindUsAutocomplete();
       }
 
       updatePreview();
@@ -2199,9 +2622,12 @@
       const feeIdr = Math.max(0, parseIdrInput(feeInput ? feeInput.value : '') || 0);
       const txDate = (document.getElementById('ad-tx-date') || {}).value || store.getTodayIso();
       const rawNote = ((document.getElementById('ad-tx-note') || {}).value || '').trim();
-      const sellDest = isBtc ? btcSellDest : (isSahamId ? sahamSellDest : 'rdn');
-      const note = ((isBtc || isSahamId) && currentAction === 'sell' && store.attachSellDestinationTag)
-        ? store.attachSellDestinationTag(rawNote, sellDest)
+      const sellDest = isBtc ? btcSellDest : (isSahamId ? sahamSellDest : (isUsEquity ? usSellDest : 'rdn'));
+      const attachDest = ((isBtc || isSahamId || isUsEquity) && currentAction === 'sell')
+        ? sellDest
+        : ((isUsEquity && currentAction === 'dividend') ? usDivDest : null);
+      const note = (attachDest && store.attachSellDestinationTag)
+        ? store.attachSellDestinationTag(rawNote, attachDest)
         : rawNote;
 
       let quantity = 0;
@@ -2209,8 +2635,6 @@
       let fxRateIdr = cfg.currency === 'USD' ? liveFx : 1;
       let totalIdr = 0;
       let totalUsd = null;
-      let budgetIdr = 0;
-      let remainingBudgetIdr = 0;
 
       if (isBtc) {
         totalIdr = Math.round(parseIdrInput(v.total) || 0);
@@ -2221,7 +2645,7 @@
           quantity = pricePerUnit > 0 ? Math.round((totalIdr / pricePerUnit) * 1e8) / 1e8 : 0;
         }
       } else if (currentAction === 'dividend') {
-        if (cfg.group === 'us_equity') {
+        if (isUsEquity) {
           pricePerUnit = parseFlexNumber(v.price) || 0;
           fxRateIdr = parseIdrInput(v.fx) || liveFx;
           quantity = 1;
@@ -2236,12 +2660,19 @@
         pricePerUnit = Math.round(parseIdrInput(v.price) || 0);
         quantity = Math.max(0, Math.floor(parseFlexNumber(v.qty) || 0));
         totalIdr = Math.round(quantity * 100 * pricePerUnit);
-      } else if (cfg.group === 'us_equity') {
-        quantity = parseFlexNumber(v.qty) || 0;
+      } else if (isUsEquity) {
+        totalIdr = Math.round(parseIdrInput(v.total) || 0);
         pricePerUnit = parseFlexNumber(v.price) || 0;
         fxRateIdr = parseIdrInput(v.fx) || liveFx;
-        totalUsd = quantity * pricePerUnit;
-        totalIdr = Math.round(totalUsd * fxRateIdr);
+        totalUsd = fxRateIdr > 0 ? (totalIdr / fxRateIdr) : 0;
+        const maxShares = currentAction === 'sell' ? getMaxUsSellShares(v.ticker) : 0;
+        if (currentAction === 'sell' && usSellUseMaxQty && maxShares > 1e-10) {
+          quantity = maxShares;
+        } else {
+          quantity = (pricePerUnit > 0 && fxRateIdr > 0)
+            ? Math.round(((totalIdr / fxRateIdr) / pricePerUnit) * 1e8) / 1e8
+            : 0;
+        }
       } else if (cfg.group === 'unit_idr') {
         quantity = parseFlexNumber(v.qty) || 0;
         pricePerUnit = parseIdrInput(v.price) || 0;
@@ -2261,7 +2692,7 @@
       return {
         asset_name: cfg.name,
         action_type: currentAction,
-        ticker: isBtc ? 'BTC' : ((isSahamId || cfg.group === 'us_equity') ? v.ticker.toUpperCase() : v.ticker),
+        ticker: isBtc ? 'BTC' : ((isSahamId || isUsEquity) ? v.ticker.toUpperCase() : v.ticker),
         quantity,
         price_per_unit: pricePerUnit,
         fx_rate_idr: fxRateIdr,
@@ -2326,6 +2757,43 @@
           <div class="ad-calc-values">
             <strong class="ad-calc-idr">${ctx.escapeHtml(ctx.formatRp(p.total_idr))}</strong>
             <span class="ad-calc-usd">Masuk ke Saldo Tersedia Saham ID</span>
+          </div>
+        `;
+        return;
+      }
+
+      if (isUsEquity) {
+        if (p.action_type === 'buy') {
+          const actualCost = p.total_idr + p.fee_idr;
+          const usdPart = p.totalUsd > 0 ? `${formatUsdVal(p.totalUsd, 2)} · ` : '';
+          previewEl.innerHTML = `
+            <span class="ad-calc-label">Unit Shares Didapat</span>
+            <div class="ad-calc-values">
+              <strong class="ad-calc-idr">${ctx.escapeHtml(formatNumberId(p.quantity, 6))} Shares</strong>
+              <span class="ad-calc-usd">${ctx.escapeHtml(usdPart)}Total Modal: ${ctx.escapeHtml(ctx.formatRp(actualCost))}</span>
+            </div>
+          `;
+          return;
+        }
+        if (p.action_type === 'sell') {
+          const netIdr = Math.max(0, p.total_idr - p.fee_idr);
+          const destText = usSellDest === 'cash' ? 'ke Sisa Kas' : `ke Saldo ${cfg.name}`;
+          previewEl.innerHTML = `
+            <span class="ad-calc-label">Unit Shares Dijual</span>
+            <div class="ad-calc-values">
+              <strong class="ad-calc-idr">${ctx.escapeHtml(formatNumberId(p.quantity, 6))} Shares</strong>
+              <span class="ad-calc-usd">Dana Diterima: ${ctx.escapeHtml(ctx.formatRp(netIdr))} (${ctx.escapeHtml(destText)})</span>
+            </div>
+          `;
+          return;
+        }
+        // US Equity Dividend
+        const divDestText = usDivDest === 'cash' ? 'Masuk ke Sisa Kas' : `Masuk ke Saldo Tersedia ${cfg.name}`;
+        previewEl.innerHTML = `
+          <span class="ad-calc-label">Total Dividen</span>
+          <div class="ad-calc-values">
+            <strong class="ad-calc-idr">${ctx.escapeHtml(ctx.formatRp(p.total_idr))}</strong>
+            <span class="ad-calc-usd">${p.totalUsd > 0 ? `${ctx.escapeHtml(formatUsdVal(p.totalUsd, 2))} · ` : ''}${ctx.escapeHtml(divDestText)}</span>
           </div>
         `;
         return;
@@ -2417,6 +2885,48 @@
             }
           }
         }
+        if (isUsEquity) {
+          if (p.fx_rate_idr <= 0) {
+            ctx.showToast('Masukkan Kurs Rp / USD yang valid');
+            return;
+          }
+          if (p.action_type === 'buy') {
+            if (p.price_per_unit <= 0) {
+              ctx.showToast('Masukkan Harga Beli per Share ($) yang valid');
+              return;
+            }
+            if (maxUsBuyIdr <= 0) {
+              ctx.showToast(`Saldo Tersedia ${cfg.name} Rp 0 — tambah alokasi ${cfg.name} di Cashflow/Aset Awal`);
+              return;
+            }
+            if ((p.total_idr + p.fee_idr) > maxUsBuyIdr) {
+              ctx.showToast(`Nominal beli (${ctx.formatRp(p.total_idr + p.fee_idr)}) melebihi Saldo Tersedia (${ctx.formatRp(maxUsBuyIdr)})`);
+              return;
+            }
+          } else if (p.action_type === 'sell') {
+            const maxShares = getMaxUsSellShares(p.ticker);
+            if (p.price_per_unit <= 0) {
+              ctx.showToast('Masukkan Harga Jual per Share ($) yang valid');
+              return;
+            }
+            if (maxShares <= 1e-10) {
+              ctx.showToast(`Belum ada posisi aktif ${p.ticker} untuk dijual`);
+              return;
+            }
+            if (p.quantity > maxShares + 1e-6) {
+              ctx.showToast(`Unit jual melebihi posisi aktif ${p.ticker} (${formatNumberId(maxShares, 6)} Shares)`);
+              return;
+            }
+            if (p.quantity > maxShares) {
+              p.quantity = maxShares;
+            }
+          } else if (p.action_type === 'dividend') {
+            if (p.price_per_unit <= 0) {
+              ctx.showToast('Masukkan Nominal Dividen ($) yang valid');
+              return;
+            }
+          }
+        }
         if (p.total_idr <= 0) {
           ctx.showToast('Nominal transaksi harus lebih dari 0');
           return;
@@ -2470,6 +2980,10 @@
         if (isSahamId && p.ticker && store.fetchIdxStockPrice) {
           store.fetchIdxStockPrice(p.ticker, false).then((liveP) => {
             if (liveP && uiState.assetName === 'Saham ID') render();
+          });
+        } else if (isUsEquity && p.ticker && store.fetchUsStockPrice) {
+          store.fetchUsStockPrice(p.ticker, false).then((liveP) => {
+            if (liveP && uiState.assetName === cfg.name) render();
           });
         }
 
@@ -2611,6 +3125,31 @@
           render();
           ctx.showToast(`Pilih transaksi beli ${ticker || 'Saham ID'} yang ingin diedit`);
         }
+      } else if (action === 'refresh-us-prices') {
+        const store = global.AssetJournalStore;
+        if (store && store.fetchUsPricesForAsset) {
+          store.fetchUsPricesForAsset(true, uiState.assetName).then((res) => {
+            if (res && res.total === 0) {
+              ctx.showToast(`Belum ada posisi aktif ${uiState.assetName || 'US'} untuk diperbarui harganya`);
+            } else if (res && res.updated > 0) {
+              ctx.showToast(`Harga pasar ${res.updated}/${res.total} ticker US diperbarui`);
+            } else {
+              ctx.showToast('Gagal memuat harga US live — gunakan tombol Edit harga manual ($)');
+            }
+          });
+        }
+      } else if (action === 'edit-us-purchase') {
+        const ticker = String(target.dataset.ticker || '').trim().toUpperCase();
+        const store = global.AssetJournalStore;
+        const txs = store.getTransactionsForAsset(uiState.assetName)
+          .filter((t) => t.action_type === 'buy' && String(t.ticker || '').toUpperCase() === ticker);
+        if (txs.length === 1) {
+          openTransactionModal(txs[0]);
+        } else {
+          uiState.subTab = 'journal';
+          render();
+          ctx.showToast(`Pilih transaksi beli ${ticker || uiState.assetName} yang ingin diedit`);
+        }
       }
     });
   }
@@ -2640,6 +3179,8 @@
       global.AssetJournalStore.fetchBtcIdrPrice(false);
     } else if (uiState.assetName === 'Saham ID' && global.AssetJournalStore && global.AssetJournalStore.fetchIdxPricesForAsset) {
       global.AssetJournalStore.fetchIdxPricesForAsset(false);
+    } else if ((uiState.assetName === 'US ETF' || uiState.assetName === 'US Stock') && global.AssetJournalStore && global.AssetJournalStore.fetchUsPricesForAsset) {
+      global.AssetJournalStore.fetchUsPricesForAsset(false, uiState.assetName);
     }
     render();
   }

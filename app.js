@@ -1275,6 +1275,33 @@
       }
     }
 
+    // Sync US ETF & US Stock realtime valuation (Saldo Tersedia + Nilai Pasar Realtime Rp) & Sisa Kas transfer
+    ['US ETF', 'US Stock'].forEach((usAssetName) => {
+      const usEntry = byInstrument.get(usAssetName);
+      if (!usEntry || !window.AssetJournalStore) return;
+      const usData = window.AssetJournalStore.computeAssetPortfolio(usAssetName, state.fx.rate, {
+        allocatedIdr: usEntry.amount
+      });
+      if (usData.transactions.length > 0) {
+        const usAllocated = usEntry.amount;
+        const usDisplayValue = usData.totalCombinedValueIdr;
+        const usDelta = usDisplayValue - usAllocated;
+        const usAllocBase = (usData.totalModalIdr || 0) + (usData.availableBalanceIdr || 0);
+        const usAllocPlPct = usAllocBase > 0 ? (usData.unrealizedPlIdr || 0) / usAllocBase : 0;
+        usEntry.amount = usDisplayValue;
+        usEntry.btcLiveMeta = {
+          hasActivePosition: usData.holdings.length > 0,
+          unrealizedPlPct: usAllocPlPct,
+          unrealizedPlIdr: usData.unrealizedPlIdr,
+          livePriceUsed: usData.livePriceUsed
+        };
+        if (usData.withdrawnToCashIdr > 0) {
+          totalCashWithInitial += usData.withdrawnToCashIdr;
+        }
+        cumulative += (usDelta + usData.withdrawnToCashIdr);
+      }
+    });
+
     const instruments = Array.from(byInstrument.values())
       .filter((inst) => inst.amount > 0 || (inst.btcLiveMeta && inst.btcLiveMeta.hasActivePosition));
 
@@ -4912,6 +4939,9 @@
       if (window.AssetJournalStore && window.AssetJournalStore.fetchIdxPricesForAsset) {
         window.AssetJournalStore.fetchIdxPricesForAsset(false);
       }
+      if (window.AssetJournalStore && window.AssetJournalStore.fetchUsPricesForAsset) {
+        window.AssetJournalStore.fetchUsPricesForAsset(false);
+      }
       if (state.auth.user) {
         if (pendingCloudSync) {
           pushStateToCloud({ toast: 'Kembali online — data tersinkron ke cloud' });
@@ -5028,6 +5058,9 @@
     }
     if (window.AssetJournalStore && window.AssetJournalStore.fetchIdxPricesForAsset) {
       window.AssetJournalStore.fetchIdxPricesForAsset(false);
+    }
+    if (window.AssetJournalStore && window.AssetJournalStore.fetchUsPricesForAsset) {
+      window.AssetJournalStore.fetchUsPricesForAsset(false);
     }
     initSupabaseAuth();
     registerSW();
