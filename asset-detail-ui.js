@@ -1940,22 +1940,19 @@
           `;
         }
       }
-      // Group 1: Saham ID (RDN Rupiah-based Buy & Lot-based Sell with IDX Autocomplete)
+      // Group 1: Saham ID (Lot-based Buy & Sell with IDX Autocomplete & RDN balance)
       else if (isSahamId) {
         if (action === 'buy') {
           fieldsEl.innerHTML = `
             ${tickerFieldHtml}
             <div class="form-group">
               <div class="ad-label-row">
-                <label class="form-label" for="ad-f-total">Nominal Beli (Rp)</label>
+                <label class="form-label" for="ad-f-qty">Jumlah Lot (1 lot = 100 lbr)</label>
                 <span class="ad-avail-hint tabular">Tersedia: <strong>${ctx.escapeHtml(ctx.formatRp(maxSahamBuyIdr))}</strong></span>
               </div>
               <div class="ad-input-with-max">
-                <div class="ad-input-wrap" style="flex:1">
-                  <span class="ad-input-prefix">Rp</span>
-                  <input id="ad-f-total" class="form-input ad-has-prefix tabular" type="text" inputmode="numeric"
-                    placeholder="cth: 2.000.000" value="${ctx.escapeHtml(totalVal)}" required autocomplete="off" />
-                </div>
+                <input id="ad-f-qty" class="form-input tabular" style="flex:1" type="text" inputmode="numeric"
+                  placeholder="cth: 10" value="${ctx.escapeHtml(qtyVal)}" required autocomplete="off" />
                 <button type="button" class="ad-max-btn" id="ad-saham-max-buy" ${maxSahamBuyIdr <= 0 ? 'disabled' : ''}>Max</button>
               </div>
             </div>
@@ -2015,15 +2012,25 @@
         const maxSellBtn = document.getElementById('ad-saham-max-sell');
         const useLiveBtn = document.getElementById('ad-saham-use-live');
         const destSwitch = document.getElementById('ad-saham-dest-switch');
-        const totalEl = document.getElementById('ad-f-total');
         const qtyEl = document.getElementById('ad-f-qty');
         const priceEl = document.getElementById('ad-f-price');
 
-        if (maxBuyBtn && totalEl) {
+        if (maxBuyBtn && qtyEl) {
           maxBuyBtn.addEventListener('click', () => {
+            const pNow = Math.round(parseIdrInput(priceEl ? priceEl.value : '') || 0);
+            if (pNow <= 0) {
+              ctx.showToast('Masukkan Harga Beli per Lembar terlebih dahulu');
+              if (priceEl) priceEl.focus();
+              return;
+            }
             const feeNow = Math.max(0, parseIdrInput(feeInput ? feeInput.value : '') || 0);
-            const maxNominal = Math.max(0, maxSahamBuyIdr - feeNow);
-            totalEl.value = maxNominal > 0 ? Math.round(maxNominal).toLocaleString('id-ID') : '';
+            const availAfterFee = Math.max(0, maxSahamBuyIdr - feeNow);
+            const maxLots = Math.floor(availAfterFee / (pNow * 100));
+            if (maxLots < 1) {
+              ctx.showToast(`Saldo Tersedia belum cukup untuk 1 lot (${ctx.formatRp(pNow * 100)})`);
+              return;
+            }
+            qtyEl.value = String(maxLots);
             updatePreview();
           });
         }
@@ -2227,16 +2234,8 @@
         }
       } else if (isSahamId) {
         pricePerUnit = Math.round(parseIdrInput(v.price) || 0);
-        if (currentAction === 'buy') {
-          budgetIdr = Math.round(parseIdrInput(v.total) || 0);
-          const pricePerLot = pricePerUnit * 100;
-          quantity = pricePerLot > 0 ? Math.floor(budgetIdr / pricePerLot) : 0;
-          totalIdr = Math.round(quantity * pricePerLot);
-          remainingBudgetIdr = Math.max(0, budgetIdr - totalIdr);
-        } else {
-          quantity = Math.max(0, Math.floor(parseFlexNumber(v.qty) || 0));
-          totalIdr = Math.round(quantity * 100 * pricePerUnit);
-        }
+        quantity = Math.max(0, Math.floor(parseFlexNumber(v.qty) || 0));
+        totalIdr = Math.round(quantity * 100 * pricePerUnit);
       } else if (cfg.group === 'us_equity') {
         quantity = parseFlexNumber(v.qty) || 0;
         pricePerUnit = parseFlexNumber(v.price) || 0;
@@ -2268,8 +2267,6 @@
         fx_rate_idr: fxRateIdr,
         total_idr: totalIdr,
         totalUsd,
-        budgetIdr,
-        remainingBudgetIdr,
         fee_idr: currentAction === 'dividend' ? 0 : Math.round(feeIdr),
         currency: cfg.currency,
         tx_date: txDate,
@@ -2302,12 +2299,11 @@
         if (p.action_type === 'buy') {
           const shares = Math.round(p.quantity * 100);
           const actualCost = p.total_idr + p.fee_idr;
-          const sisaPart = p.remainingBudgetIdr > 0 ? ` · Sisa: ${ctx.formatRp(p.remainingBudgetIdr)}` : '';
           previewEl.innerHTML = `
-            <span class="ad-calc-label">Jumlah Lot Didapat</span>
+            <span class="ad-calc-label">Estimasi Total Modal</span>
             <div class="ad-calc-values">
-              <strong class="ad-calc-idr">${ctx.escapeHtml(formatNumberId(p.quantity, 0))} Lot <small>(${ctx.escapeHtml(shares.toLocaleString('id-ID'))} lbr)</small></strong>
-              <span class="ad-calc-usd">Total Aktual: ${ctx.escapeHtml(ctx.formatRp(actualCost))}${ctx.escapeHtml(sisaPart)}</span>
+              <strong class="ad-calc-idr">${ctx.escapeHtml(ctx.formatRp(actualCost))}</strong>
+              <span class="ad-calc-usd">${ctx.escapeHtml(formatNumberId(p.quantity, 0))} Lot (${ctx.escapeHtml(shares.toLocaleString('id-ID'))} lbr)</span>
             </div>
           `;
           return;
@@ -2385,6 +2381,10 @@
         }
         if (isSahamId) {
           if (p.action_type === 'buy') {
+            if (p.quantity < 1) {
+              ctx.showToast('Jumlah lot beli minimal 1 lot');
+              return;
+            }
             if (p.price_per_unit <= 0) {
               ctx.showToast('Masukkan harga beli per lembar (Rp) yang valid');
               return;
@@ -2393,16 +2393,8 @@
               ctx.showToast('Saldo Tersedia Saham ID Rp 0 — tambah alokasi Saham ID di Cashflow/Aset Awal');
               return;
             }
-            if (p.budgetIdr <= 0) {
-              ctx.showToast('Nominal beli harus lebih dari 0');
-              return;
-            }
-            if (p.quantity < 1) {
-              ctx.showToast(`Nominal belum cukup untuk 1 lot (${ctx.formatRp(p.price_per_unit * 100)})`);
-              return;
-            }
             if ((p.total_idr + p.fee_idr) > maxSahamBuyIdr) {
-              ctx.showToast(`Total transaksi melebihi Saldo Tersedia (${ctx.formatRp(maxSahamBuyIdr)})`);
+              ctx.showToast(`Total transaksi (${ctx.formatRp(p.total_idr + p.fee_idr)}) melebihi Saldo Tersedia (${ctx.formatRp(maxSahamBuyIdr)})`);
               return;
             }
           } else if (p.action_type === 'sell') {
