@@ -1193,6 +1193,13 @@
     const syncClass = user ? (data.pendingCount > 0 ? 'is-pending' : 'is-cloud') : 'is-local';
 
     const unPlClass = data.unrealizedPlIdr > 0 ? 'is-pos' : (data.unrealizedPlIdr < 0 ? 'is-neg' : 'is-flat');
+    const heroEquityVal = isBtc
+      ? Math.round((data.availableBalanceIdr || 0) + (data.totalEquityIdr || 0))
+      : data.totalEquityIdr;
+    const btcAllocBase = (data.totalModalIdr || 0) + (data.availableBalanceIdr || 0);
+    const summaryUnrealizedPlPct = isBtc
+      ? (btcAllocBase > 0 ? (data.unrealizedPlIdr || 0) / btcAllocBase : 0)
+      : data.unrealizedPlPct;
     const realizedDisplayVal = isBtc ? data.realizedPlIdr : data.totalRealizedAndDivIdr;
     const rePlClass = realizedDisplayVal > 0 ? 'is-pos' : (realizedDisplayVal < 0 ? 'is-neg' : 'is-flat');
 
@@ -1245,7 +1252,7 @@
 
           <div class="ad-hero-equity">
             <span class="ad-hero-label">Total Equity (Nilai Saat Ini)</span>
-            <div class="ad-hero-val tabular">${ctx.escapeHtml(maskMoney(ctx.formatRp(data.totalEquityIdr)))}</div>
+            <div class="ad-hero-val tabular">${ctx.escapeHtml(maskMoney(ctx.formatRp(heroEquityVal)))}</div>
             ${equityUsdSub}
           </div>
 
@@ -1266,7 +1273,7 @@
             <div class="ad-stat-box">
               <span class="ad-stat-label">Unrealized P/L</span>
               <span class="ad-stat-val ${unPlClass} tabular">${ctx.escapeHtml(maskMoney(formatSignedRp(data.unrealizedPlIdr)))}</span>
-              <span class="ad-stat-pill ${unPlClass} tabular">${ctx.escapeHtml(formatSignedPct(data.unrealizedPlPct))}</span>
+              <span class="ad-stat-pill ${unPlClass} tabular">${ctx.escapeHtml(formatSignedPct(summaryUnrealizedPlPct))}</span>
             </div>
 
             <div class="ad-stat-box ${isBtc ? '' : 'is-wide'}">
