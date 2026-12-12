@@ -57,6 +57,7 @@
   const state = {
     months: [],
     activeTab: 'overview',      // 'overview' | 'cashflow' | 'analytics' | 'data'
+    hideBalance: false,
     selectedMonthId: null,
     cashflowViewMode: 'grid', // 'single' | 'grid' (desktop toggle; mobile always single)
     selectedChartIdx: null,
@@ -77,6 +78,13 @@
       selectedYear: null
     }
   };
+
+  const HIDE_BALANCE_STORAGE_KEY = 'my_cashflow_hide_balance_v1';
+  const MASKED_NOMINAL = 'Rp ••••••••';
+
+  function maskOverviewMoney(text) {
+    return state.hideBalance ? MASKED_NOMINAL : text;
+  }
 
   const DEFAULT_FX_URL = 'https://script.google.com/macros/s/AKfycbxrjixEEivZrL2x6_1mztyeChoa28UJt-7kKEh-x6F7SkSC69-H195zg9jVhA8CKz7a/exec';
   const FX_STORAGE_KEY = 'my_cashflow_usd_idr_v1';
@@ -836,7 +844,7 @@
             <line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}"
               stroke="${t === 0 ? '#E2E8F0' : '#F1F5F9'}" stroke-width="1"/>
             <text x="${padL - 10}" y="${(y + 3.5).toFixed(1)}" text-anchor="end"
-              fill="#94A3B8" font-size="10.5" font-weight="500">${escapeHtml(formatRpCompact(t))}</text>
+              fill="#94A3B8" font-size="10.5" font-weight="500">${escapeHtml(state.hideBalance ? '••••' : formatRpCompact(t))}</text>
           `;
         }).join('')}
 
@@ -895,7 +903,7 @@
         ${points.map((p) => `
           <rect class="chart-hit chart-hit-emerald" data-chart-idx="${p.i}" x="${(p.x - slot / 2).toFixed(1)}" y="${padT}"
             width="${slot.toFixed(1)}" height="${(H - padT).toFixed(1)}" fill="transparent" style="cursor:pointer">
-            <title>${escapeHtml(chartAxisLabel(p, true))} — Akumulasi ${escapeHtml(formatRp(p.cumulative))} | Setoran ${escapeHtml(formatRp(p.deposit))}</title>
+            <title>${escapeHtml(chartAxisLabel(p, true))} — Akumulasi ${escapeHtml(maskOverviewMoney(formatRp(p.cumulative)))} | Setoran ${escapeHtml(maskOverviewMoney(formatRp(p.deposit)))}</title>
           </rect>
         `).join('')}
       </svg>
@@ -1051,7 +1059,7 @@
             <line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}"
               stroke="${t === 0 ? '#E2E8F0' : '#F1F5F9'}" stroke-width="1"/>
             <text x="${padL - 10}" y="${(y + 3.5).toFixed(1)}" text-anchor="end"
-              fill="#94A3B8" font-size="10.5" font-weight="500">${escapeHtml(formatRpCompact(t))}</text>
+              fill="#94A3B8" font-size="10.5" font-weight="500">${escapeHtml(state.hideBalance ? '••••' : formatRpCompact(t))}</text>
           `;
         }).join('')}
 
@@ -1107,7 +1115,7 @@
           return `
             <rect class="chart-hit chart-hit-emerald" data-sim-year="${c.year}" x="${hx.toFixed(1)}" y="${padT}"
               width="${Math.max(8, hw).toFixed(1)}" height="${(H - padT).toFixed(1)}" fill="transparent" style="cursor:pointer">
-              <title>Tahun ke-${c.year} — Nilai Aset ${escapeHtml(formatRp(c.asset))} | Modal ${escapeHtml(formatRp(c.principal))} | Profit +${escapeHtml(formatRp(c.profit))}</title>
+              <title>Tahun ke-${c.year} — Nilai Aset ${escapeHtml(maskOverviewMoney(formatRp(c.asset)))} | Modal ${escapeHtml(maskOverviewMoney(formatRp(c.principal)))} | Profit ${escapeHtml(maskOverviewMoney('+' + formatRp(c.profit)))}</title>
             </rect>
           `;
         }).join('')}
@@ -1299,9 +1307,9 @@
         <span class="chart-readout-month">${escapeHtml(chartAxisLabel(pt, true))}</span>
       </div>
       <div class="chart-readout-metrics tabular">
-        <span class="chart-metric-item"><span class="chart-metric-lbl">Akumulasi</span><strong class="is-emerald">${escapeHtml(formatRp(pt.cumulative))}</strong></span>
+        <span class="chart-metric-item"><span class="chart-metric-lbl">Akumulasi</span><strong class="is-emerald">${escapeHtml(maskOverviewMoney(formatRp(pt.cumulative)))}</strong></span>
         <span class="chart-metric-sep" aria-hidden="true"></span>
-        <span class="chart-metric-item"><span class="chart-metric-lbl">Setoran</span><strong class="is-emerald-deep">${escapeHtml(formatRp(pt.deposit))}</strong></span>
+        <span class="chart-metric-item"><span class="chart-metric-lbl">Setoran</span><strong class="is-emerald-deep">${escapeHtml(maskOverviewMoney(formatRp(pt.deposit)))}</strong></span>
       </div>
     `;
   }
@@ -1417,11 +1425,11 @@
         <span class="chart-readout-month">Tahun ke-${pt.year}</span>
       </div>
       <div class="chart-readout-metrics tabular">
-        <span class="chart-metric-item"><span class="chart-metric-lbl">Modal</span><strong class="is-blue-slate">${escapeHtml(formatRp(pt.principal))}</strong></span>
+        <span class="chart-metric-item"><span class="chart-metric-lbl">Modal</span><strong class="is-blue-slate">${escapeHtml(maskOverviewMoney(formatRp(pt.principal)))}</strong></span>
         <span class="chart-metric-sep" aria-hidden="true"></span>
-        <span class="chart-metric-item"><span class="chart-metric-lbl">Profit</span><strong class="is-emerald">+${escapeHtml(formatRp(pt.profit))}</strong></span>
+        <span class="chart-metric-item"><span class="chart-metric-lbl">Profit</span><strong class="is-emerald">${escapeHtml(maskOverviewMoney('+' + formatRp(pt.profit)))}</strong></span>
         <span class="chart-metric-sep" aria-hidden="true"></span>
-        <span class="chart-metric-item"><span class="chart-metric-lbl">Nilai Aset</span><strong class="is-emerald-deep">${escapeHtml(formatRp(pt.asset))}</strong></span>
+        <span class="chart-metric-item"><span class="chart-metric-lbl">Nilai Aset</span><strong class="is-emerald-deep">${escapeHtml(maskOverviewMoney(formatRp(pt.asset)))}</strong></span>
       </div>
     `;
   }
@@ -1445,7 +1453,7 @@
     const elReset = document.getElementById('sim-reset-btn');
 
     if (elPrincipal) {
-      const pFmt = formatRp(proj.totalPrincipal);
+      const pFmt = maskOverviewMoney(formatRp(proj.totalPrincipal));
       elPrincipal.textContent = pFmt;
       elPrincipal.classList.toggle('is-long', pFmt.length >= 16);
     }
@@ -1453,7 +1461,7 @@
       elPrincipalSub.textContent = `Modal awal + ${simParams.years * 12}x setoran`;
     }
     if (elProfit) {
-      const prFmt = '+' + formatRp(proj.totalProfit);
+      const prFmt = maskOverviewMoney('+' + formatRp(proj.totalProfit));
       elProfit.textContent = prFmt;
       elProfit.classList.toggle('is-long', prFmt.length >= 16);
     }
@@ -1461,7 +1469,7 @@
       elProfitPct.textContent = `+${formatPct(proj.profitRatio)} imbal hasil`;
     }
     if (elFinal) {
-      const fFmt = formatRp(proj.totalAsset);
+      const fFmt = maskOverviewMoney(formatRp(proj.totalAsset));
       elFinal.textContent = fFmt;
       elFinal.classList.toggle('is-long', fFmt.length >= 16);
     }
@@ -1600,8 +1608,8 @@
         state.sim.customMonthly = null;
         state.sim.selectedYear = null;
         const defs = getDefaultSimParams(summary);
-        initialInput.value = defs.initial.toLocaleString('id-ID');
-        monthlyInput.value = defs.monthly.toLocaleString('id-ID');
+        initialInput.value = state.hideBalance ? '••••••••' : defs.initial.toLocaleString('id-ID');
+        monthlyInput.value = state.hideBalance ? '••••••••' : defs.monthly.toLocaleString('id-ID');
         yearsInput.value = '10';
         yearsRange.value = '10';
         cagrInput.value = '10';
@@ -1655,9 +1663,10 @@
       : (state.fx.loading ? '1 USD ≈ Memuat...' : '1 USD • Offline');
 
     const lastDepositVal = lastSeries ? lastSeries.deposit : 0;
-    const lastDepositText = (lastDepositVal > 0 ? '+' : '') + formatRp(lastDepositVal);
+    const lastDepositText = maskOverviewMoney((lastDepositVal > 0 ? '+' : '') + formatRp(lastDepositVal));
     const lastDepositClass = lastDepositVal < 0 ? 'is-coral' : 'is-emerald';
-    const dailyText = formatRp(currentDaily.total);
+    const dailyText = maskOverviewMoney(formatRp(currentDaily.total));
+    const heroAmountText = maskOverviewMoney(formatRp(summary.totalPortfolio));
 
     const simParams = getEffectiveSimParams(summary);
     const simProj = computeCompoundingProjection(simParams);
@@ -1672,9 +1681,12 @@
       : simParams.cagr.toFixed(1).replace('.', ',');
     const multDisplay = simProj.multiple >= 1.05 ? ` • ${simProj.multiple.toFixed(1).replace('.', ',')}x modal` : '';
 
-    const pFmt = formatRp(simProj.totalPrincipal);
-    const prFmt = '+' + formatRp(simProj.totalProfit);
-    const fFmt = formatRp(simProj.totalAsset);
+    const pFmt = maskOverviewMoney(formatRp(simProj.totalPrincipal));
+    const prFmt = maskOverviewMoney('+' + formatRp(simProj.totalProfit));
+    const fFmt = maskOverviewMoney(formatRp(simProj.totalAsset));
+    const eyeIconSvg = state.hideBalance
+      ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>'
+      : '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
 
     root.innerHTML = `
       <div class="stack-md">
@@ -1692,7 +1704,15 @@
             </button>
           </div>
 
-          <div class="hero-amount tabular">${escapeHtml(formatRp(summary.totalPortfolio))}</div>
+          <div class="hero-amount-row">
+            <div class="hero-amount tabular">${escapeHtml(heroAmountText)}</div>
+            <button type="button" class="hero-eye-btn" data-action="toggle-hide-balance"
+              aria-pressed="${state.hideBalance ? 'true' : 'false'}"
+              aria-label="${state.hideBalance ? 'Tampilkan saldo' : 'Sembunyikan saldo'}"
+              title="${state.hideBalance ? 'Tampilkan saldo' : 'Sembunyikan saldo'}">
+              ${eyeIconSvg}
+            </button>
+          </div>
 
           <div class="hero-meta-row">
             <div class="hero-meta-item">
@@ -1717,7 +1737,6 @@
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#64748B" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
               Rincian Portofolio &amp; Dana Darurat
             </h2>
-            <span class="section-pill tabular">Total ${escapeHtml(formatRp(summary.totalPortfolio))}</span>
           </div>
           ${summary.instruments.length ? `
             <div class="instrument-grid">
@@ -1728,8 +1747,12 @@
                 const cardClass = inst.isCash
                   ? (inst.isDeficit ? 'instrument-card is-cash is-deficit' : 'instrument-card is-cash')
                   : (isUsd ? 'instrument-card is-usd-card' : 'instrument-card');
-                const primaryValStr = isUsd ? (usdStr || formatRp(inst.amount)) : formatRp(inst.amount);
+                const rawPrimaryValStr = isUsd ? (usdStr || formatRp(inst.amount)) : formatRp(inst.amount);
+                const primaryValStr = maskOverviewMoney(rawPrimaryValStr);
                 const valLenClass = primaryValStr.length >= 15 ? 'is-xlong' : (primaryValStr.length >= 13 ? 'is-long' : '');
+                const usdSubValHtml = state.hideBalance
+                  ? escapeHtml(MASKED_NOMINAL)
+                  : (usdStr ? `&approx; ${escapeHtml(formatRp(inst.amount))}` : (state.fx.loading ? 'Memuat kurs USD...' : 'Menunggu kurs USD'));
                 return `
                   <div class="${cardClass}">
                     <div class="instrument-top">
@@ -1740,7 +1763,7 @@
                       ${isUsd ? `
                         <div class="instrument-val-stack">
                           <span class="instrument-val ${valLenClass} tabular">${escapeHtml(primaryValStr)}</span>
-                          <span class="instrument-sub-val tabular">${usdStr ? `&approx; ${escapeHtml(formatRp(inst.amount))}` : (state.fx.loading ? 'Memuat kurs USD...' : 'Menunggu kurs USD')}</span>
+                          <span class="instrument-sub-val tabular">${usdSubValHtml}</span>
                         </div>
                       ` : `
                         <span class="instrument-val ${valLenClass} tabular">${escapeHtml(primaryValStr)}</span>
@@ -1805,7 +1828,7 @@
               <div class="sim-money-field">
                 <span class="sim-money-prefix">Rp</span>
                 <input id="sim-initial-input" class="sim-money-input tabular" type="text" inputmode="numeric"
-                  value="${escapeHtml(simParams.initial.toLocaleString('id-ID'))}" aria-label="Modal Awal Rupiah" />
+                  value="${escapeHtml(state.hideBalance ? '••••••••' : simParams.initial.toLocaleString('id-ID'))}" ${state.hideBalance ? 'disabled' : ''} aria-label="Modal Awal Rupiah" />
               </div>
               <span class="sim-control-hint">Otomatis dari total dana saat ini</span>
             </div>
@@ -1815,7 +1838,7 @@
               <div class="sim-money-field">
                 <span class="sim-money-prefix">Rp</span>
                 <input id="sim-monthly-input" class="sim-money-input tabular" type="text" inputmode="numeric"
-                  value="${escapeHtml(simParams.monthly.toLocaleString('id-ID'))}" aria-label="Setoran Bulanan Rupiah" />
+                  value="${escapeHtml(state.hideBalance ? '••••••••' : simParams.monthly.toLocaleString('id-ID'))}" ${state.hideBalance ? 'disabled' : ''} aria-label="Setoran Bulanan Rupiah" />
               </div>
               <span class="sim-control-hint">Dari setoran rutin bulanan</span>
             </div>
@@ -2204,6 +2227,10 @@
           <button class="view-mode-btn ${state.cashflowViewMode === 'single' ? 'active' : ''}" data-action="set-cf-mode" data-mode="single">1 Bulan</button>
           <button class="view-mode-btn ${state.cashflowViewMode === 'grid' ? 'active' : ''}" data-action="set-cf-mode" data-mode="grid">Semua</button>
         </div>
+        <button id="btn-add-month" class="btn-primary btn-add-month-inline" data-action="open-add-month">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="12" y1="14" x2="12" y2="18"/><line x1="10" y1="16" x2="14" y2="16"/></svg>
+          <span>+ Bulan Baru</span>
+        </button>
       </div>
 
       <div class="cashflow-grid ${isDesktopGrid ? 'multi-col' : ''}">
@@ -2488,6 +2515,11 @@
       // ignore storage errors
     }
     renderHeaderMeta();
+
+    const appShell = document.querySelector('.app-shell');
+    if (appShell) {
+      appShell.dataset.activeTab = state.activeTab;
+    }
 
     // Update active tab visibility & nav buttons
     document.querySelectorAll('.view-section').forEach((sec) => {
@@ -3478,6 +3510,12 @@
           renderAll();
           showToast('Data dikembalikan ke data awal');
         });
+      } else if (action === 'toggle-hide-balance') {
+        state.hideBalance = !state.hideBalance;
+        try {
+          localStorage.setItem(HIDE_BALANCE_STORAGE_KEY, state.hideBalance ? '1' : '0');
+        } catch (err) {}
+        renderOverview();
       } else if (action === 'refresh-fx') {
         fetchUsdToIdr(true);
       } else if (action === 'install-pwa' && state.deferredPrompt) {
@@ -3558,6 +3596,7 @@
       if (['overview', 'cashflow', 'analytics', 'data'].includes(savedTab)) {
         state.activeTab = savedTab;
       }
+      state.hideBalance = localStorage.getItem(HIDE_BALANCE_STORAGE_KEY) === '1';
     } catch (err) {
       // ignore storage errors
     }
