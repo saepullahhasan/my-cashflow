@@ -624,7 +624,7 @@ button, input, select {
   justify-content: space-between;
   gap: 8px;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.02);
-  transition: border-color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease, transform 0.14s ease;
 }
 
 .instrument-card:hover {
@@ -632,11 +632,48 @@ button, input, select {
   box-shadow: var(--shadow-xs);
 }
 
+.instrument-card.is-investment {
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.instrument-card.is-investment:hover {
+  border-color: rgba(16, 185, 129, 0.45);
+  background: rgba(248, 250, 252, 0.75);
+  box-shadow: 0 2px 8px rgba(16, 185, 129, 0.08);
+}
+
+.instrument-card.is-investment:hover .instrument-arrow {
+  transform: translate(1px, -1px);
+}
+
+.instrument-card.is-investment:active {
+  transform: scale(0.98);
+}
+
 .instrument-top {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 6px;
+}
+
+.instrument-top-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  min-height: 15px;
+}
+
+.instrument-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #10B981;
+  line-height: 1;
+  transition: transform 0.16s ease;
 }
 
 .instrument-name {
@@ -651,7 +688,6 @@ button, input, select {
   height: 8px;
   border-radius: 50%;
   flex-shrink: 0;
-  margin-top: 3px;
 }
 
 .instrument-bottom {

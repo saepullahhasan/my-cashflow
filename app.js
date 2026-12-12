@@ -528,6 +528,14 @@
     return type === 'investment' || type === 'emergency';
   }
 
+  function isPortfolioInvestmentAsset(inst) {
+    if (!inst) return false;
+    if (inst.isCash || inst.type === 'cash') return false;
+    if (inst.isUsdCash || isUsdCashName(inst.name)) return false;
+    if (inst.type === 'emergency' || /^dana\s+darurat/i.test(String(inst.name || '').trim())) return false;
+    return inst.type === 'investment';
+  }
+
   function computeMonthMetrics(month) {
     const totalIncome = month.income.reduce((s, it) => s + (Number(it.amount) || 0), 0);
     const totalAllocation = month.allocations.reduce((s, it) => s + (Number(it.amount) || 0), 0);
@@ -612,12 +620,6 @@
     const instruments = Array.from(byInstrument.values())
       .filter((inst) => inst.amount > 0);
 
-    // Keep familiar order: Dana Darurat & USD Cash first, then Investasi, then Sisa Kas
-    instruments.sort((a, b) => {
-      if (a.type !== b.type) return a.type === 'emergency' ? -1 : 1;
-      return 0;
-    });
-
     if (state.months.length > 0) {
       instruments.push({
         name: 'Sisa Kas',
@@ -628,6 +630,14 @@
         isDeficit: totalNetCashAll < 0
       });
     }
+
+    // Group investment assets at top (A-Z), followed by non-investment/cash items (A-Z)
+    instruments.sort((a, b) => {
+      const groupA = isPortfolioInvestmentAsset(a) ? 0 : 1;
+      const groupB = isPortfolioInvestmentAsset(b) ? 0 : 1;
+      if (groupA !== groupB) return groupA - groupB;
+      return String(a.name || '').localeCompare(String(b.name || ''), 'id', { sensitivity: 'base' });
+    });
 
     const avgInvestRate = totalIncomeAll > 0 ? totalInvestedAll / totalIncomeAll : 0;
     const avgSaveRate = totalIncomeAll > 0 ? cumulative / totalIncomeAll : 0;
@@ -1782,21 +1792,28 @@
               ${summary.instruments.map((inst) => {
                 const ratio = summary.totalPortfolio > 0 ? inst.amount / summary.totalPortfolio : 0;
                 const isUsd = Boolean(inst.isUsdCash || isUsdCashName(inst.name));
+                const isInvAsset = isPortfolioInvestmentAsset(inst);
                 const usdStr = isUsd ? formatUsd(inst.amount, state.fx.rate) : null;
                 const cardClass = inst.isCash
                   ? (inst.isDeficit ? 'instrument-card is-cash is-deficit' : 'instrument-card is-cash')
-                  : (isUsd ? 'instrument-card is-usd-card' : 'instrument-card');
+                  : (isUsd ? 'instrument-card is-usd-card' : (isInvAsset ? 'instrument-card is-investment' : 'instrument-card'));
                 const rawPrimaryValStr = isUsd ? (usdStr || formatRp(inst.amount)) : formatRp(inst.amount);
                 const primaryValStr = maskOverviewMoney(rawPrimaryValStr);
                 const valLenClass = primaryValStr.length >= 15 ? 'is-xlong' : (primaryValStr.length >= 13 ? 'is-long' : '');
                 const usdSubValHtml = state.hideBalance
                   ? escapeHtml(MASKED_NOMINAL)
                   : (usdStr ? `&approx; ${escapeHtml(formatRp(inst.amount))}` : (state.fx.loading ? 'Memuat kurs USD...' : 'Menunggu kurs USD'));
+                const arrowIconHtml = isInvAsset
+                  ? '<span class="instrument-arrow" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#10B981" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg></span>'
+                  : '';
                 return `
-                  <div class="${cardClass}">
+                  <div class="${cardClass}"${isInvAsset ? ` data-asset-name="${escapeHtml(inst.name)}"` : ''}>
                     <div class="instrument-top">
                       <span class="instrument-name">${escapeHtml(inst.name)}</span>
-                      <span class="instrument-dot" style="background:${inst.color}"></span>
+                      <div class="instrument-top-right">
+                        ${arrowIconHtml}
+                        <span class="instrument-dot" style="background:${inst.color}"></span>
+                      </div>
                     </div>
                     <div class="instrument-bottom">
                       ${isUsd ? `
