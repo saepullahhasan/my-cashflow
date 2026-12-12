@@ -126,6 +126,22 @@
       defaultTicker: 'BONDS',
       dividendLabel: 'Kupon',
       accentColor: '#6366F1'
+    },
+    'Dana Darurat': {
+      name: 'Dana Darurat',
+      group: 'fixed_cash',
+      subGroup: 'idr_fund',
+      groupLabel: 'Dana Darurat',
+      currency: 'IDR',
+      unitLabel: 'Unit',
+      lotMultiplier: 1,
+      hasTicker: true,
+      tickerOptional: true,
+      tickerLabel: 'Tempat Simpan / Bank (opsional)',
+      tickerPlaceholder: 'cth: SeaBank, BCA, Deposito, RDPU',
+      defaultTicker: 'DANA DARURAT',
+      dividendLabel: 'Bunga / Imbal Hasil',
+      accentColor: '#2563EB'
     }
   };
 

@@ -1211,11 +1211,12 @@
       });
     }
 
-    // Group investment assets at top (A-Z), other non-investment items next (A-Z), and Sisa Kas last
+    // Group investment assets + USD Cash at top (A-Z), Dana Darurat & other items next (A-Z), and Sisa Kas last
     instruments.sort((a, b) => {
       const getGroup = (inst) => {
         if (inst && (inst.isCash || inst.type === 'cash')) return 2;
-        return isPortfolioInvestmentAsset(inst) ? 0 : 1;
+        if (inst && (isPortfolioInvestmentAsset(inst) || inst.isUsdCash || isUsdCashName(inst.name))) return 0;
+        return 1;
       };
       const groupA = getGroup(a);
       const groupB = getGroup(b);
