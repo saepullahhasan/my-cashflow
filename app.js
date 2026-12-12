@@ -73,6 +73,7 @@
     cashflowViewMode: 'grid', // 'single' | 'grid' (desktop toggle; mobile always single)
     selectedChartIdx: null,
     selectedSlices: {},         // monthId -> itemId
+    expandedDailyMonths: {},    // monthId -> boolean
     deferredPrompt: null,
     auth: {
       ready: false,
@@ -2646,6 +2647,13 @@
     });
 
     const sortedDates = Array.from(grouped.keys()).sort((a, b) => b.localeCompare(a));
+    const DAILY_COLLAPSED_LIMIT = 3;
+    const isExpanded = Boolean(state.expandedDailyMonths[month.id]);
+    const hasMoreDates = sortedDates.length > DAILY_COLLAPSED_LIMIT;
+    const visibleDates = (hasMoreDates && !isExpanded)
+      ? sortedDates.slice(0, DAILY_COLLAPSED_LIMIT)
+      : sortedDates;
+    const hiddenCount = sortedDates.length - DAILY_COLLAPSED_LIMIT;
 
     return `
       <section class="daily-card" aria-label="Pengeluaran Harian ${escapeHtml(month.label)}">
@@ -2668,7 +2676,7 @@
 
         ${sortedDates.length ? `
           <div class="daily-groups">
-            ${sortedDates.map((dateStr) => {
+            ${visibleDates.map((dateStr) => {
               const items = grouped.get(dateStr).slice().reverse();
               const dayTotal = items.reduce((s, it) => s + (Number(it.amount) || 0), 0);
               const parts = formatDailyDateParts(dateStr);
@@ -2706,6 +2714,14 @@
               `;
             }).join('')}
           </div>
+          ${hasMoreDates ? `
+            <div class="daily-more-wrap">
+              <button type="button" class="daily-more-btn" data-action="toggle-daily-expand" data-month-id="${escapeHtml(month.id)}" aria-expanded="${isExpanded ? 'true' : 'false'}">
+                <span>${isExpanded ? 'Tampilkan Lebih Sedikit' : `Lainnya (${hiddenCount} tanggal sebelumnya)`}</span>
+                <svg class="daily-more-icon ${isExpanded ? 'is-up' : ''}" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+              </button>
+            </div>
+          ` : ''}
         ` : `
           <div class="daily-empty">
             <p>Belum ada pengeluaran harian tercatat di bulan ini.</p>
@@ -4608,6 +4624,10 @@
         openDailyExpenseEditor(actionEl.dataset.monthId, null);
       } else if (action === 'edit-daily') {
         openDailyExpenseEditor(actionEl.dataset.monthId, actionEl.dataset.dailyId);
+      } else if (action === 'toggle-daily-expand') {
+        const mId = actionEl.dataset.monthId;
+        state.expandedDailyMonths[mId] = !state.expandedDailyMonths[mId];
+        renderCashflow();
       } else if (action === 'manage-month') {
         openManageMonthModal(actionEl.dataset.monthId);
       } else if (action === 'delete-month') {
